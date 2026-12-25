@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nexa</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/panel.css">
+</head>
+<body>
+  <form id="login" class="login" hidden>
+    <h1>Nexa</h1>
+    <label for="token" data-text="token"></label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <p class="muted" data-text="tokenHelp"></p>
+    <p id="login-error" class="alert" role="alert" hidden></p>
+    <button class="primary" data-text="enter"></button>
+  </form>
+
+  <div id="app" class="app" hidden>
+    <header>
+      <h1 id="company"></h1>
+      <nav>
+        <button type="button" data-tab="conversations"></button>
+        <button type="button" data-tab="tickets"></button>
+        <button type="button" data-tab="appointments"></button>
+      </nav>
+      <button id="logout" type="button" data-text="logout"></button>
+    </header>
+    <p id="notice" class="alert" role="alert" hidden></p>
+    <main>
+      <section id="conversations" class="split">
+        <ul id="contacts" class="contacts"></ul>
+        <div class="chat">
+          <p id="empty" class="muted center" data-text="pick"></p>
+          <div id="chat" class="chat-body" hidden>
+            <div class="chat-head">
+              <button id="back" type="button" data-text="back"></button>
+              <strong id="chat-name"></strong>
+              <button id="finish" type="button" data-text="finish"></button>
+            </div>
+            <div id="messages" class="messages"></div>
+            <form id="reply" class="composer">
+              <textarea id="reply-text" rows="2" maxlength="4000"></textarea>
+              <button id="reply-send" class="primary" data-text="send"></button>
+            </form>
+          </div>
+        </div>
+      </section>
+      <section id="tickets" class="page" hidden><ul id="ticket-list" class="cards"></ul></section>
+      <section id="appointments" class="page" hidden>
+        <p class="calendar"><button id="copy-calendar" type="button" data-text="copyCalendar"></button> <span class="muted" data-text="calendarHelp"></span></p>
+        <ul id="appointment-list" class="cards"></ul>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/static/panel.js"></script>
+</body>
+</html>
