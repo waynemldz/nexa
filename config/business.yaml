@@ -1,0 +1,59 @@
+# Tudo o que o assistente sabe sobre a empresa. Edite este arquivo e reinicie o Nexa.
+# Um campo escrito errado impede a inicialização e mostra o erro.
+
+company: Wayne Tech
+assistant_name: Nexa
+language: pt # pt ou en
+timezone: America/Sao_Paulo
+
+about: >
+  A Wayne Tech desenvolve soluções de automação e atendimento com tecnologia e inteligência artificial.
+
+services:
+  - Assistentes virtuais para WhatsApp
+  - Chatbots com inteligência artificial
+  - Integração entre sistemas e APIs
+  - Automação de processos
+  - Desenvolvimento de sistemas personalizados
+
+plans:
+  - name: Plano Básico
+    price: R$ 49,90
+    description: Ideal para pequenas empresas.
+  - name: Plano Premium
+    price: R$ 99,90
+    description: Mais recursos e suporte prioritário.
+  - name: Plano Enterprise
+    price: valor sob consulta
+
+# mon, tue, wed, thu, fri, sat, sun. Use mais de um intervalo para o almoço.
+hours:
+  mon: ["08:00-12:00", "13:00-18:00"]
+  tue: ["08:00-12:00", "13:00-18:00"]
+  wed: ["08:00-12:00", "13:00-18:00"]
+  thu: ["08:00-12:00", "13:00-18:00"]
+  fri: ["08:00-12:00", "13:00-18:00"]
+
+# Feriados e folgas, no formato ano-mês-dia.
+closed_dates:
+  - 2026-12-25
+  - 2027-01-01
+
+appointments:
+  enabled: true
+  duration_minutes: 60
+  min_notice_hours: 2
+  max_days_ahead: 30
+
+handoff:
+  # Se ninguém da equipe responder nesse tempo, o assistente volta a ajudar.
+  return_to_bot_after_hours: 12
+
+privacy:
+  # Conversas mais antigas são apagadas automaticamente.
+  retention_days: 180
+
+# Perguntas parecidas com estas são respondidas sem usar IA.
+faq:
+  - question: Como funciona o suporte?
+    answer: Você descreve o problema por aqui, recebe um protocolo e a nossa equipe continua o atendimento.

@@ -1,0 +1,80 @@
+from datetime import date, time
+
+import pytest
+
+from app.text import detect_intent, parse_when
+
+TODAY = date(2027, 3, 1)  # Monday
+
+
+@pytest.mark.parametrize(
+    ("message", "intent"),
+    [
+        ("Oi!", "menu"),
+        ("bom dia", "menu"),
+        ("quero falar com um atendente", "human"),
+        ("Isso não resolveu, preciso muito falar com uma pessoa de verdade agora por favor", "human"),
+        ("não quero falar com atendente", None),
+        ("quanto custa?", "prices"),
+        ("presos", None),
+        ("suporte técnico", "support"),
+        ("agendamneto", "schedule"),
+        ("quero agendar", "schedule"),
+        ("cancelar meu agendamento", "my_bookings"),
+        ("preciso remarcar", "my_bookings"),
+        ("qual o horário de funcionamento?", "hours"),
+        ("obrigada!", "thanks"),
+        ("I'd like to talk to a real person", "human"),
+        ("how much is it?", "prices"),
+        ("book an appointment", "schedule"),
+        ("apagar meus dados", "delete_data"),
+        ("vocês fazem integração com o sistema que eu já uso na loja?", None),
+        ("Oi, tudo bem?", "menu"),
+        ("tem horário livre amanhã?", "schedule"),
+        ("vocês abrem no sábado?", "hours"),
+        ("quero cancelar meu plano", "human"),
+        ("o boleto não chegou no meu e-mail e já venceu ontem, estou preocupado", "support"),
+        ("qual é o problema mais comum de quem faz esse tipo de tratamento?", None),
+        ("", None),
+        ("😀", None),
+    ],
+)
+def test_intents(message, intent):
+    assert detect_intent(message) == intent
+
+
+@pytest.mark.parametrize(
+    ("message", "day", "moment"),
+    [
+        ("sexta às 14h", date(2027, 3, 5), time(14)),
+        ("amanhã 10:30", date(2027, 3, 2), time(10, 30)),
+        ("depois de amanhã às 9", date(2027, 3, 3), time(9)),
+        ("15/07 às 14h30", date(2027, 7, 15), time(14, 30)),
+        ("28/02", date(2028, 2, 28), None),
+        ("5 de março às 2 da tarde", date(2027, 3, 5), time(14)),
+        ("dia 10", date(2027, 3, 10), None),
+        ("terça-feira 8h", date(2027, 3, 2), time(8)),
+        ("hoje ao meio-dia", TODAY, time(12)),
+        ("14", None, time(14)),
+        ("31/02", None, None),
+        ("às 25h", None, None),
+        ("qualquer dia", None, None),
+    ],
+)
+def test_dates_in_portuguese(message, day, moment):
+    assert parse_when(message, TODAY, "pt") == (day, moment)
+
+
+@pytest.mark.parametrize(
+    ("message", "day", "moment"),
+    [
+        ("Friday at 2pm", date(2027, 3, 5), time(14)),
+        ("July 15 at 9:30 am", date(2027, 7, 15), time(9, 30)),
+        ("tomorrow at 12am", date(2027, 3, 2), time(0)),
+        ("7/15", date(2027, 7, 15), None),
+        ("tomorrow 3:30pm", date(2027, 3, 2), time(15, 30)),
+        ("April 3rd at 11 a.m.", date(2027, 4, 3), time(11)),
+    ],
+)
+def test_dates_in_english(message, day, moment):
+    assert parse_when(message, TODAY, "en") == (day, moment)
