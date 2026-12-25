@@ -1,0 +1,419 @@
+"""The conversation itself: takes one customer message and returns the replies."""
+
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
+
+from app import ai, booking
+from app.business import WEEKDAYS as DAY_KEYS
+from app.business import Business
+from app.db import Appointment, Contact, Message, Ticket, Usage, utcnow
+from app.messages import WEEKDAYS as DAY_NAMES
+from app.messages import format_day, format_when, say
+from app.settings import Settings
+from app.text import describes_problem, detect_intent, exact_intent, is_yes, keywords, parse_when
+
+SLOTS_PER_PAGE = 7
+
+
+@dataclass
+class Option:
+    id: str
+    title: str
+    description: str = ""
+
+
+@dataclass
+class Reply:
+    text: str
+    options: list[Option] = field(default_factory=list)
+
+
+class Flow:
+    def __init__(self, db: Session, settings: Settings, business: Business, contact: Contact):
+        self.db = db
+        self.settings = settings
+        self.business = business
+        self.contact = contact
+        self.lang = business.language
+        # What the team should hear about once the changes are saved.
+        self.notifications: list[str] = []
+
+    # Helpers
+
+    def say(self, key: str, **values) -> str:
+        return say(self.lang, key, **values)
+
+    def option(self, key: str) -> Option:
+        return Option(key, self.say(f"opt_{key}"))
+
+    def go(self, state: str, **data) -> None:
+        self.contact.state = state
+        self.contact.data = data
+
+    def reply(self, key: str, *options: str, **values) -> list[Reply]:
+        return [Reply(self.say(key, **values), [self.option(name) for name in options])]
+
+    def menu_options(self) -> list[Option]:
+        names = ["prices", "support", "human"]
+        if self.business.appointments.enabled:
+            names.insert(2, "schedule")
+            if booking.upcoming(self.db, self.contact):
+                names.insert(3, "my_bookings")
+        return [self.option(name) for name in names]
+
+    def with_menu(self, key: str) -> list[Reply]:
+        self.go("idle")
+        return [Reply(self.say(key), self.menu_options())]
+
+    def welcome(self) -> list[Reply]:
+        first_name = self.contact.name.split()[0] if self.contact.name.strip() else ""
+        text = self.say(
+            "welcome",
+            name=f", {first_name}" if first_name else "",
+            assistant=self.business.assistant_name,
+            company=self.business.company,
+        )
+        self.go("idle")
+        return [Reply(text, self.menu_options())]
+
+    # Entry point
+
+    def handle(self, text: str, option_id: str | None = None, is_media: bool = False) -> list[Reply]:
+        state = self.contact.state
+        exact = None if option_id else exact_intent(text)
+
+        # These work everywhere, including while a person is handling the conversation.
+        if option_id == "delete_confirm" and state == "delete_confirm":
+            return self.delete_everything()
+        if exact == "delete_data":
+            self.go("delete_confirm")
+            return [Reply(self.say("delete_ask"), [Option("delete_confirm", self.say("opt_delete")), self.keep()])]
+        if exact == "stop":
+            self.go("stopped")
+            return self.reply("stopped")
+        if state == "stopped":
+            return self.welcome() if exact == "menu" or option_id == "menu" else []
+        if state == "human":
+            return self.in_human_state(text, option_id)
+
+        if is_media:
+            return self.reply("media", "human", "menu")
+        if option_id:
+            return self.choose(option_id)
+        if state in ("idle", "new", "erased", "delete_confirm"):
+            return self.open_message(text, first=state in ("new", "erased"))
+
+        # In the middle of a step, only clear commands leave it.
+        if exact == "menu":
+            return self.with_menu("menu")
+        if state == "confirm" and is_yes(text):
+            return self.schedule_book()
+        if exact in ("cancel_flow", "bye"):
+            return self.with_menu("canceled")
+        intent = detect_intent(text)
+        if intent == "human" and len(text.split()) <= 5:
+            return self.start_human()
+        handler = {
+            "support": self.support_description,
+            "details": self.support_details,
+            "schedule": self.schedule_text,
+            "confirm": self.schedule_text,
+            "name": self.schedule_name,
+        }.get(state)
+        return handler(text) if handler else self.open_message(text)
+
+    def keep(self) -> Option:
+        return Option("menu", self.say("opt_keep"))
+
+    def choose(self, option_id: str) -> list[Reply]:
+        """A tapped button. Old buttons stay on screen, so each one is checked again here."""
+        name, _, value = option_id.partition(":")
+        try:
+            match name:
+                case "menu":
+                    return self.with_menu("menu")
+                case "prices":
+                    return self.prices()
+                case "support":
+                    self.go("support")
+                    return self.reply("support_ask")
+                case "add_details":
+                    ticket = self.db.get(Ticket, int(value))
+                    if ticket and ticket.contact_id == self.contact.id and ticket.status == "open":
+                        self.go("details", ticket=ticket.id)
+                        return self.reply("details_ask", id=ticket.id)
+                case "human":
+                    return self.start_human()
+                case "schedule":
+                    return self.schedule_days()
+                case "day":
+                    day, _, page = value.partition("|")
+                    return self.schedule_times(date.fromisoformat(day), page=int(page or 0))
+                case "slot":
+                    return self.schedule_pick(datetime.fromisoformat(value))
+                case "confirm":
+                    return self.schedule_book()
+                case "my_bookings":
+                    return self.my_bookings()
+                case "booking" | "reschedule" | "cancel_booking":
+                    return self.change_booking(name, int(value))
+        except ValueError:
+            pass
+        return self.with_menu("menu")
+
+    def open_message(self, text: str, first: bool = False) -> list[Reply]:
+        intent = detect_intent(text)
+        if intent == "menu" or (first and intent in (None, "thanks", "bye", "cancel_flow")):
+            welcome = self.welcome()
+            if first and intent is None and (answer := self.ask(text)):
+                welcome.insert(0, Reply(answer))
+            return welcome
+        match intent:
+            case "prices":
+                return self.price_question(text)
+            case "hours" if self.business.hours:
+                return self.opening_hours()
+            case "support":
+                return self.support_description(text) if describes_problem(text) else self.choose("support")
+            case "human":
+                return self.start_human()
+            case "my_bookings":
+                return self.my_bookings()
+            case "schedule":
+                day, moment = parse_when(text, self.business.now().date(), self.lang)
+                return self.schedule_text(text) if day or moment else self.schedule_days()
+            case "thanks":
+                return self.with_menu("thanks")
+            case "bye" | "cancel_flow":
+                self.go("idle")
+                return self.reply("bye")
+        self.go("idle")
+        if answer := self.ask(text):
+            return [Reply(answer, [self.option("human"), self.option("menu")])]
+        return [Reply(self.say("unknown"), sorted(self.menu_options(), key=lambda option: option.id != "human"))]
+
+    def ask(self, question: str) -> str | None:
+        return ai.answer(self.db, self.settings, self.business, self.contact, question)
+
+    # Prices
+
+    def price_question(self, text: str) -> list[Reply]:
+        """A question like "how much is delivery?" is not about the plans: look for a specific answer first."""
+        generic = "preço preços valor valores plano planos quanto custa custam quais qual ver saber quero price prices"
+        generic += " pricing plan plans how much cost what oi olá"
+        known = " ".join([*self.business.services, *(plan.name for plan in self.business.plans)])
+        specific = keywords(text) - keywords(generic) - keywords(known)
+        if specific and (answer := self.ask(text)):
+            self.go("idle")
+            return [Reply(answer, [self.option("prices"), self.option("human"), self.option("menu")])]
+        return self.prices()
+
+    def prices(self) -> list[Reply]:
+        self.go("idle")
+        if not (self.business.plans or self.business.services):
+            return self.reply("no_prices", "human", "menu")
+        parts = [self.say("prices")]
+        if self.business.services:
+            parts.append("\n".join([self.say("services"), *(f"• {item}" for item in self.business.services)]))
+        if self.business.plans:
+            plans = [
+                f"• *{plan.name}*: {plan.price}" + (f"\n  {plan.description}" if plan.description else "")
+                for plan in self.business.plans
+            ]
+            parts.append("\n".join([self.say("plans"), *plans]))
+        parts.append(self.say("prices_end"))
+        names = ["schedule", "human"] if self.business.appointments.enabled else ["human"]
+        return [Reply("\n\n".join(parts), [self.option(name) for name in [*names, "menu"]])]
+
+    def opening_hours(self) -> list[Reply]:
+        self.go("idle")
+        days = [
+            f"• {name.capitalize()}: {', '.join(self.business.hours.get(key, [])) or self.say('closed')}"
+            for key, name in zip(DAY_KEYS, DAY_NAMES[self.lang], strict=True)
+        ]
+        names = ["schedule", "human"] if self.business.appointments.enabled else ["human"]
+        options = [self.option(name) for name in [*names, "menu"]]
+        return [Reply("\n".join([self.say("hours"), *days]), options)]
+
+    # Support tickets
+
+    def support_description(self, text: str) -> list[Reply]:
+        description = " ".join(text.split())
+        if len(description) < 8:
+            self.go("support")
+            return self.reply("support_short")
+        ticket = Ticket(contact_id=self.contact.id, description=description[:2000])
+        self.db.add(ticket)
+        self.db.flush()
+        self.go("idle")
+        self.notifications.append(f"🎫 #{ticket.id} {self.contact.name}\n{ticket.description[:500]}")
+        options = [
+            self.option("human"),
+            Option(f"add_details:{ticket.id}", self.say("opt_add_details")),
+            self.option("menu"),
+        ]
+        return [Reply(self.say("ticket_created", id=ticket.id, description=ticket.description[:300]), options)]
+
+    def support_details(self, text: str) -> list[Reply]:
+        ticket = self.db.get(Ticket, self.contact.data.get("ticket"))
+        self.go("idle")
+        if ticket is None or ticket.status != "open":
+            return self.support_description(text)
+        ticket.description = f"{ticket.description}\n{' '.join(text.split())}"[:6000]
+        return self.reply("details_added", "human", "menu", id=ticket.id)
+
+    # Appointments
+
+    def schedule_days(self, key: str = "schedule_day", **values) -> list[Reply]:
+        if not self.business.appointments.enabled:
+            self.go("idle")
+            return self.reply("schedule_off", "human", "menu")
+        days = booking.free_days(self.db, self.business)
+        if not days:
+            self.go("idle")
+            return self.reply("schedule_full", "human", "menu")
+        self.go("schedule", replaces=self.contact.data.get("replaces"))
+        options = [Option(f"day:{day.isoformat()}", format_day(self.lang, day)) for day in days]
+        return [Reply(self.say(key, **values), [*options, self.option("menu")])]
+
+    def schedule_times(self, day: date, key: str = "schedule_time", page: int = 0) -> list[Reply]:
+        slots = booking.free_slots(self.db, self.business, day) if self.business.appointments.enabled else []
+        if not slots:
+            return self.schedule_days("schedule_day_full", day=format_day(self.lang, day))
+        self.go("schedule", replaces=self.contact.data.get("replaces"), day=day.isoformat())
+        page = page if 0 <= page * SLOTS_PER_PAGE < len(slots) else 0
+        shown = slots[page * SLOTS_PER_PAGE : (page + 1) * SLOTS_PER_PAGE]
+        options = [Option(f"slot:{slot.isoformat()}", f"{slot:%H:%M}") for slot in shown]
+        if (page + 1) * SLOTS_PER_PAGE < len(slots):
+            options.append(Option(f"day:{day.isoformat()}|{page + 1}", self.say("opt_more")))
+        options.append(Option("schedule", self.say("opt_other_day")))
+        return [Reply(self.say(key, day=format_day(self.lang, day)), options)]
+
+    def schedule_text(self, text: str) -> list[Reply]:
+        intent = detect_intent(text)
+        if intent in ("prices", "hours", "my_bookings"):
+            return self.open_message(text)
+        day, moment = parse_when(text, self.business.now().date(), self.lang)
+        if day is None and moment and (chosen := self.contact.data.get("day")):
+            day = date.fromisoformat(chosen)
+        if day and moment:
+            return self.schedule_pick(datetime.combine(day, moment, self.business.tz))
+        if day:
+            return self.schedule_times(day)
+        return self.schedule_days("schedule_day" if moment else "schedule_not_understood")
+
+    def schedule_pick(self, start: datetime) -> list[Reply]:
+        if start.tzinfo is None:
+            raise ValueError("slot without timezone")
+        start = start.astimezone(self.business.tz)
+        enabled = self.business.appointments.enabled
+        if not enabled or start not in booking.free_slots(self.db, self.business, start.date()):
+            return self.schedule_times(start.date(), "schedule_taken")
+        data = {"replaces": self.contact.data.get("replaces"), "day": start.date().isoformat()}
+        self.go("confirm" if self.contact.name else "name", slot=start.isoformat(), **data)
+        return self.ask_confirmation() if self.contact.name else self.reply("schedule_name")
+
+    def schedule_name(self, text: str) -> list[Reply]:
+        name = " ".join(text.split())[:80]
+        if not any(char.isalpha() for char in name):
+            return self.reply("schedule_name")
+        self.contact.name = name
+        self.contact.state = "confirm"
+        return self.ask_confirmation()
+
+    def ask_confirmation(self) -> list[Reply]:
+        start = datetime.fromisoformat(self.contact.data["slot"])
+        when = format_when(self.lang, start.astimezone(self.business.tz))
+        options = [
+            self.option("confirm"),
+            Option(f"day:{self.contact.data['day']}", self.say("opt_other_time")),
+            self.option("menu"),
+        ]
+        return [Reply(self.say("schedule_confirm", when=when, name=self.contact.name), options)]
+
+    def schedule_book(self) -> list[Reply]:
+        slot = self.contact.data.get("slot")
+        if self.contact.state != "confirm" or not slot:
+            return self.my_bookings()
+        start = datetime.fromisoformat(slot).astimezone(self.business.tz)
+        replaces = self.contact.data.get("replaces")
+        appointment = booking.book(self.db, self.business, self.contact, self.contact.name, start, replaces)
+        if appointment is None:
+            return self.schedule_times(start.date(), "schedule_taken")
+        when = format_when(self.lang, start)
+        self.go("idle")
+        self.notifications.append(f"📅 {when}\n{appointment.name}")
+        return self.reply("schedule_booked", "menu", when=when, name=appointment.name)
+
+    def my_bookings(self) -> list[Reply]:
+        self.go("idle")
+        items = booking.upcoming(self.db, self.contact)
+        if not items:
+            names = ["schedule", "menu"] if self.business.appointments.enabled else ["menu"]
+            return self.reply("bookings_none", *names)
+        options = [Option(f"booking:{item.id}", self.short_when(item)) for item in items]
+        return [Reply(self.say("bookings"), [*options, self.option("menu")])]
+
+    def short_when(self, item: Appointment) -> str:
+        local = item.starts_at.astimezone(self.business.tz)
+        return f"{local:%d/%m} {local:%H:%M}" if self.lang == "pt" else f"{local:%b} {local.day}, {local:%H:%M}"
+
+    def change_booking(self, action: str, appointment_id: int) -> list[Reply]:
+        item = self.db.get(Appointment, appointment_id)
+        valid = item and item.contact_id == self.contact.id and item.status == "booked"
+        if not valid or item.starts_at <= utcnow():
+            return self.my_bookings()
+        when = format_when(self.lang, item.starts_at.astimezone(self.business.tz))
+        if action == "booking":
+            options = [
+                Option(f"reschedule:{item.id}", self.say("opt_reschedule")),
+                Option(f"cancel_booking:{item.id}", self.say("opt_cancel_booking")),
+                self.option("menu"),
+            ]
+            return [Reply(self.say("booking_actions", when=when), options)]
+        if action == "reschedule":
+            # The old time is only released when the new one is confirmed.
+            self.go("schedule", replaces=item.id)
+            return self.schedule_days()
+        item.status = "canceled"
+        self.go("idle")
+        self.notifications.append(f"❌ {when}\n{item.name}")
+        return self.reply("booking_canceled", "menu", when=when)
+
+    # Human handoff
+
+    def start_human(self) -> list[Reply]:
+        self.go("human")
+        self.contact.human_since = utcnow()
+        self.notifications.append(f"🙋 {self.contact.name or self.contact.address}")
+        if self.business.is_open():
+            return self.reply("human_open")
+        opening = self.business.next_opening()
+        opens = self.say("human_opens", when=format_when(self.lang, opening)) if opening else ""
+        return self.reply("human_closed", opens=opens)
+
+    def in_human_state(self, text: str, option_id: str | None) -> list[Reply]:
+        """The assistant stays silent, unless the customer leaves or nobody has answered for hours."""
+        if option_id == "menu" or (not option_id and text.strip().lower() in ("menu", "voltar")):
+            return self.with_menu("menu")
+        limit = timedelta(hours=self.business.handoff.return_to_bot_after_hours)
+        if utcnow() - (self.contact.human_since or datetime.min.replace(tzinfo=UTC)) > limit:
+            return self.with_menu("human_timeout")
+        return []
+
+    # Privacy
+
+    def delete_everything(self) -> list[Reply]:
+        for item in booking.upcoming(self.db, self.contact):
+            when = format_when(self.lang, item.starts_at.astimezone(self.business.tz))
+            self.notifications.append(f"❌ {when}")
+        for model in (Message, Ticket, Appointment, Usage):
+            self.db.execute(delete(model).where(model.contact_id == self.contact.id))
+        self.contact.name = ""
+        self.contact.human_since = None
+        # The contact row itself is removed by the cleanup job, after this reply is delivered.
+        self.go("erased")
+        return self.reply("deleted")

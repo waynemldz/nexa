@@ -1,0 +1,246 @@
+from datetime import timedelta
+
+import pytest
+
+from app import flow
+
+
+def test_first_message_shows_the_menu(chat):
+    assert "Lia" in chat.send("oi")
+    assert chat.titles == ["Serviços e preços", "Pedir suporte", "Agendar horário", "Falar com atendente"]
+
+
+def test_a_direct_first_message_is_answered_directly(chat):
+    assert "R$ 120,00" in chat.send("quanto custa?")
+
+
+def test_options_can_be_typed(chat):
+    chat.send("oi")
+    assert "R$ 1.400,00" in chat.send("1")
+
+
+def test_ticket_keeps_what_the_customer_wrote(chat, admin):
+    chat.send("oi")
+    chat.tap("Pedir suporte")
+    assert "contar um pouco mais" in chat.send("caiu")
+    assert "Protocolo #1" in chat.send("Meu site caiu e nada de preço aparece")
+    chat.tap("Adicionar detalhes")
+    chat.send("Começou ontem à noite")
+    ticket = admin.get("overview").json()["tickets"][0]
+    assert ticket["description"] == "Meu site caiu e nada de preço aparece\nComeçou ontem à noite"
+    assert admin.post(f"tickets/{ticket['id']}", {"status": "closed"}).status_code == 200
+    assert admin.get("overview").json()["tickets"][0]["status"] == "closed"
+
+
+def test_booking_from_start_to_calendar(chat, client, admin):
+    chat.send("quero agendar")
+    # Tuesday is a holiday and Thursday is closed.
+    assert chat.titles[:3] == ["segunda, 01/03", "quarta, 03/03", "sexta, 05/03"]
+    chat.tap("sexta, 05/03")
+    assert chat.titles[-2:] == ["Mais horários", "Outro dia"]
+    chat.tap("Mais horários")
+    chat.tap("16:00")
+    assert "sexta, 05/03 às 16:00" in chat.send("Maria Souza")
+    assert "Agendado" in chat.tap("Confirmar")
+
+    overview = admin.get("overview").json()
+    assert overview["appointments"][0]["name"] == "Maria Souza"
+    assert overview["appointments"][0]["at"] == "2027-03-05T19:00:00+00:00"
+    feed = client.get(overview["calendar_path"]).text
+    assert "DTSTART:20270305T190000Z" in feed and "SUMMARY:Maria Souza" in feed
+    assert client.get("/calendar/wrong.ics").status_code == 404
+
+
+def test_a_booking_can_be_written_in_one_sentence(chat):
+    assert "nome" in chat.send("quero agendar sexta às 14h")
+    assert "sexta, 05/03 às 14:00" in chat.send("Ana")
+    assert "Agendado" in chat.tap("Confirmar")
+
+
+@pytest.mark.parametrize(
+    "when", ["amanhã às 10h", "quinta 10h", "sexta às 12h", "sexta às 14h30", "hoje às 10h", "01/12 às 10h"]
+)
+def test_closed_or_invalid_times_are_refused(chat, when):
+    chat.send("agendar")
+    chat.send(when)
+    assert "Confirmar" not in chat.titles and len(chat.titles) > 1
+
+
+def book(chat, when="sexta às 14h", name="Ana"):
+    chat.send("agendar")
+    text = chat.send(when)
+    if "nome" in text:
+        chat.send(name)
+    return chat
+
+
+def test_two_customers_cannot_take_the_same_time(chat, other_chat):
+    book(chat)
+    book(other_chat, name="Bia")
+    assert "Agendado" in chat.tap("Confirmar")
+    assert "não está disponível" in other_chat.tap("Confirmar")
+    assert "14:00" not in other_chat.titles
+
+
+def test_the_database_blocks_a_race(chat, other_chat, env):
+    from app import booking
+
+    book(chat)
+    book(other_chat, name="Bia")
+    chat.tap("Confirmar")
+    real = booking.free_slots
+    calls = []
+
+    def stale(db, business, day):
+        calls.append(day)
+        slots = real(db, business, day)
+        # The first check still sees the slot as free, as it would in a real race.
+        extra = [business.now().replace(day=5, hour=14)] if len(calls) == 1 else []
+        return sorted(slots + extra)
+
+    env.setattr(booking, "free_slots", stale)
+    assert "não está disponível" in other_chat.tap("Confirmar")
+
+
+def test_reschedule_releases_the_old_time_only_at_the_end(chat, other_chat, admin):
+    book(chat).tap("Confirmar")
+    chat.send("remarcar")
+    chat.tap("05/03 14:00")
+    chat.tap("Remarcar")
+    assert len(admin.get("overview").json()["appointments"]) == 1
+    chat.send("quarta às 9h")
+    assert "Agendado" in chat.tap("Confirmar")
+    appointments = admin.get("overview").json()["appointments"]
+    assert [item["at"] for item in appointments] == ["2027-03-03T12:00:00+00:00"]
+    book(other_chat, name="Bia")
+    assert "Agendado" in other_chat.tap("Confirmar")
+
+
+def test_cancel_and_other_peoples_bookings(chat, other_chat, admin):
+    book(chat).tap("Confirmar")
+    other_chat.send("oi")
+    assert "não tem agendamentos" in other_chat.send("x", "cancel_booking:1")
+    assert len(admin.get("overview").json()["appointments"]) == 1
+    chat.send("cancelar meu agendamento")
+    chat.tap("05/03 14:00")
+    assert "cancelado" in chat.tap("Cancelar horário")
+    assert admin.get("overview").json()["appointments"] == []
+
+
+def test_old_confirm_button_does_not_book_twice(chat, admin):
+    book(chat).tap("Confirmar")
+    chat.send("Confirmar", "confirm")
+    assert len(admin.get("overview").json()["appointments"]) == 1
+
+
+@pytest.mark.parametrize(
+    "option",
+    ["slot:x", "slot:2027-03-05T14:00:00", "day:9999-99-99", "day:2027-03-05|x", "booking:x", "%", "delete_confirm"],
+)
+def test_forged_buttons_are_harmless(chat, option):
+    chat.send("oi")
+    assert "Como posso ajudar" in chat.send("x", option)
+
+
+def test_the_assistant_is_silent_while_a_person_is_answering(chat, admin):
+    chat.send("oi")
+    assert "Já avisei a equipe" in chat.send("quero falar com um atendente")
+    assert chat.send("alguém aí? quanto custa?") == ""
+    contact = admin.get("overview").json()["contacts"][0]
+    assert contact["waiting"] is True
+
+    assert admin.post(f"contacts/{contact['id']}/messages", {"text": "Oi, sou a Paula"}).status_code == 200
+    assert chat.read() == "Oi, sou a Paula"
+    assert admin.get("overview").json()["contacts"][0]["waiting"] is False
+    assert chat.send("obrigado") == ""
+
+    assert admin.post(f"contacts/{contact['id']}/return-to-bot").status_code == 200
+    assert "assistente virtual voltou" in chat.read()
+    assert "R$" in chat.send("planos")
+
+
+def test_the_customer_can_leave_the_queue(chat):
+    chat.send("atendente")
+    assert "Como posso ajudar" in chat.send("menu")
+
+
+def test_the_assistant_returns_when_nobody_answers(chat, clock):
+    chat.send("atendente")
+    clock.now += timedelta(hours=11)
+    assert chat.send("oi?") == ""
+    clock.now += timedelta(hours=2)
+    assert "Desculpe a demora" in chat.send("oi??")
+
+
+def test_handoff_outside_opening_hours_says_when_the_team_returns(chat, clock):
+    clock.now = clock.now.replace(hour=20)
+    assert "voltamos quarta, 03/03 às 08:00" in chat.send("atendente")
+
+
+def test_stop_and_come_back(chat, admin):
+    chat.send("oi")
+    chat.send("parar")
+    assert chat.send("quanto custa?") == ""
+    contact = admin.get("overview").json()["contacts"][0]
+    assert admin.post(f"contacts/{contact['id']}/messages", {"text": "oi"}).status_code == 409
+    assert "Como posso ajudar" in chat.send("menu")
+
+
+def test_delete_my_data(chat, admin, client, clock):
+    from app import service
+
+    book(chat).tap("Confirmar")
+    chat.send("tenho um problema com a minha última sessão de pilates")
+    chat.send("apagar meus dados")
+    assert "foram apagados" in chat.tap("Apagar tudo")
+    overview = admin.get("overview").json()
+    assert (overview["contacts"], overview["tickets"], overview["appointments"]) == ([], [], [])
+    clock.now += timedelta(hours=1)
+    service.cleanup()
+    assert admin.get("contacts/1").status_code == 404
+
+
+def test_faq_without_ai(chat):
+    chat.send("oi")
+    assert "3 vezes" in chat.send("aceitam cartão?")
+    assert "Não tenho essa informação" in chat.send("vocês atendem convênio internacional?")
+    assert chat.titles[0] == "Falar com atendente"
+
+
+def test_an_internal_error_still_answers_the_customer(chat, env):
+    chat.send("oi")
+    env.setattr(flow.Flow, "prices", lambda self: 1 / 0)
+    assert "Tive um problema" in chat.send("preços")
+    assert "Falar com atendente" in chat.titles
+
+
+def test_flood_gets_one_warning_and_then_silence(chat, env):
+    from app.settings import get_settings
+
+    get_settings().messages_per_minute = 3
+    replies = [chat.send("oi") for _ in range(6)]
+    assert "muitas mensagens" in replies[3]
+    assert replies[4:] == ["", ""]
+
+
+def test_old_data_is_removed(chat, clock, admin):
+    from app import service
+
+    chat.send("oi")
+    clock.now += timedelta(days=181)
+    service.cleanup()
+    assert admin.get("overview").json()["contacts"] == []
+
+
+def test_yes_confirms_and_no_gives_up(chat, admin):
+    assert "deixei para lá" in book(chat).send("não")
+    assert "Agendado" in book(chat).send("sim, pode confirmar")
+    assert len(admin.get("overview").json()["appointments"]) == 1
+
+
+def test_a_long_complaint_becomes_a_ticket_right_away(chat, admin):
+    chat.send("oi")
+    complaint = "a máquina de cartão deu erro e eu acabei pagando duas vezes a mesma sessão"
+    assert "Protocolo #1" in chat.send(complaint)
+    assert admin.get("overview").json()["tickets"][0]["description"] == complaint
+    assert "Descreva" in chat.send("eu quero abrir um chamado")

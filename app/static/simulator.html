@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nexa</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/simulator.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1 id="title">Nexa</h1>
+        <p id="subtitle"></p>
+      </div>
+      <button id="restart" type="button"></button>
+      <a id="panel" href="/panel" target="_blank" rel="noopener"></a>
+    </header>
+    <section id="messages" class="messages" aria-live="polite"></section>
+    <p id="error" class="error" role="alert" hidden></p>
+    <form id="form" class="composer">
+      <input id="text" maxlength="2000" autocomplete="off" autofocus>
+      <button id="send" class="primary"></button>
+    </form>
+  </main>
+  <script type="module" src="/static/simulator.js"></script>
+</body>
+</html>

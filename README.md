@@ -1,255 +1,92 @@
-# 🤖 Nexa
+# Nexa
 
-<div align="center">
+Assistente de WhatsApp para pequenas empresas: mostra preços, abre chamados, marca horários de verdade e passa a conversa para uma pessoa quando precisa.
 
-AI-powered WhatsApp virtual assistant built with **FastAPI**, **Google Gemini** and **WhatsApp Web**.
+*WhatsApp assistant for small businesses, in Portuguese and English: prices, support tickets, real booking and human handoff. [English quick start](#english).*
 
-![Python](https://img.shields.io/badge/Python-3.14-blue?style=for-the-badge&logo=python)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi)
-![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-red?style=for-the-badge)
-![SQLite](https://img.shields.io/badge/SQLite-07405E?style=for-the-badge&logo=sqlite)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker)
-![Google Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?style=for-the-badge&logo=google)
+## Testar em 2 minutos
 
-</div>
+Não precisa de WhatsApp, conta ou chave de IA.
 
----
-
-## 📸 Preview
-
-<p align="center">
-    <img src="assets/demo.gif" alt="Nexa demo" width="900">
-</p>
-
----
-
-## 📌 Overview
-
-Nexa is a virtual assistant for WhatsApp that combines predefined conversation flows with generative AI to provide a more natural customer service experience.
-
-The assistant is capable of:
-
-- answering questions about the company;
-- presenting services and pricing;
-- opening support tickets;
-- scheduling appointments;
-- transferring conversations to a human agent;
-- maintaining conversation state and history.
-
-The project was designed following a service-oriented architecture using the Repository Pattern and Command Pattern.
-## 🚀 Features
-
-- 📱 WhatsApp integration with `whatsapp-web.js`
-- 🤖 AI responses powered by Google Gemini
-- 💬 Conversation state management
-- 🎫 Human support ticket creation
-- 🧠 Company knowledge base
-- 📝 Conversation history
-- 🗄️ SQLite database with SQLAlchemy
-- 🐳 Docker support
-- 📚 Interactive API documentation with Swagger
-
----
-
-## 🛠️ Tech Stack
-
-- Python 3.14
-- FastAPI
-- SQLAlchemy
-- SQLite
-- Google Gemini API
-- Node.js
-- whatsapp-web.js
-- Axios
-- Docker
-
----
-
-## 🏗️ Architecture
-
-```text
-                         WhatsApp User
-                               │
-                               ▼
-                  whatsapp-web.js (Node.js)
-                               │
-                               ▼
-                         FastAPI API
-                               │
-                     Message Service
-                               │
-                     Command Dispatcher
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-  Menu Command   Support Command  Schedule Command
-        │              │              │
-        └──────────────┼──────────────┘
-                       ▼
-                 Conversation State
-                       │
-             ┌─────────┴─────────┐
-             ▼                   ▼
-       Business Logic      Google Gemini
-             │                   │
-             └─────────┬─────────┘
-                       ▼
-                  SQLAlchemy ORM
-                       │
-                       ▼
-                     SQLite
-```
-
----
-
-## 📂 Project Structure
-
-```text
-api
-│
-├── app
-│   ├── commands
-│   ├── config
-│   ├── knowledge
-│   ├── models
-│   ├── repositories
-│   ├── routes
-│   └── services
-│
-├── database.py
-├── main.py
-├── Dockerfile
-└── docker-compose.yml
-```
-
----
-
-## ⚙️ How it Works
-
-```
-WhatsApp
-
-        │
-
-        ▼
-
-Node.js (whatsapp-web.js)
-
-        │
-
-        ▼
-
-FastAPI
-
-        │
-
-        ▼
-
-Command Dispatcher
-
-        │
-        ├───────────────┐
-        │               │
-        ▼               ▼
-
-Commands          Google Gemini
-
-        │               │
-        └───────┬───────┘
-                ▼
-
-           Response
-```
-
-The assistant first attempts to identify predefined intents such as:
-
-- Support
-- Pricing
-- Scheduling
-- Menu navigation
-
-If no command matches the user's message, the request is forwarded to Google Gemini, which answers based on the company's knowledge base.
-
----
-
-## 🧠 AI
-
-The assistant uses Google Gemini together with a local knowledge base (`company.txt`).
-
-The AI only answers questions related to the company.
-
-Unknown questions are gracefully redirected to human support.
-
----
-
-## 🐳 Running the Project
-
-Clone the repository:
-
-```bash
-git clone https://github.com/waynemldz/nexa.git
-```
-
-Navigate to the project:
-
-```bash
-cd nexa
-```
-
-Start with Docker:
+**Com Docker**
 
 ```bash
 docker compose up --build
 ```
 
-The API will be available at:
+A senha do painel aparece com `docker compose exec nexa cat data/admin_token.txt`.
 
-```
-http://localhost:8000
-```
+**Com Python 3.11 ou mais novo**
 
-Swagger documentation:
-
-```
-http://localhost:8000/docs
-```
-
----
-
-## 📷 API Documentation
-
-<p align="center">
-    <img src="assets/swagger.png" alt="Swagger Documentation" width="900">
-</p>
-
----
-
-## 🔑 Environment Variables
-
-Create a `.env` file inside the `api` folder:
-
-```env
-GEMINI_API_KEY=your_api_key
+```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+source .venv/bin/activate     # Linux e macOS
+pip install -r requirements.txt
+python run.py
 ```
 
-Replace `your_api_key` with your Google Gemini API key before running the project.
+A senha do painel fica em `data/admin_token.txt`.
 
----
+Depois, abra:
 
-## 📌 Future Improvements
+- **Simulador:** <http://localhost:8000>, para conversar como se fosse um cliente.
+- **Painel da equipe:** <http://localhost:8000/panel>, para responder clientes e ver chamados e agenda.
 
-- Conversation timeout
-- Rich WhatsApp buttons
-- Admin dashboard
-- Authentication
-- PostgreSQL support
-- Automated testing
-- CI/CD pipeline
+## O que ele faz
 
----
+- **Preços e horários** tirados de um único arquivo, `config/business.yaml`.
+- **Chamados** com protocolo e a descrição escrita pelo cliente.
+- **Agenda real:** calcula os horários livres, entende "sexta às 14h", impede dois clientes no mesmo horário, remarca e cancela. A agenda pode ser assinada no Google Agenda ou Outlook.
+- **Atendimento humano:** o assistente fica em silêncio enquanto a equipe responde pelo painel, e volta a ajudar se ninguém responder.
+- **IA opcional:** responde perguntas abertas só com as informações da empresa. Se a resposta trouxer preço, desconto, link ou telefone que a empresa não informou, ela é bloqueada e o cliente recebe a opção de falar com a equipe.
+- **Privacidade:** o cliente pode escrever `parar` ou `apagar meus dados`, e conversas antigas são apagadas sozinhas.
 
-## 👨‍💻 Author
+## Configurar
 
-**Wayne Gabriel**
+1. Edite [`config/business.yaml`](config/business.yaml) com os dados da empresa.
+2. Se quiser, coloque textos de apoio em `config/knowledge/`.
+3. Copie `.env.example` para `.env` e preencha só o que for usar. Para ligar a IA com o Gemini:
 
-- GitHub: https://github.com/waynemldz
-- LinkedIn: https://www.linkedin.com/in/gabrielmldz
+   ```env
+   AI_PROVIDER=gemini
+   AI_API_KEY=sua_chave
+   ```
+
+4. Para usar no WhatsApp, siga [docs/whatsapp.md](docs/whatsapp.md).
+
+Reinicie o Nexa depois de cada mudança.
+
+## Segurança
+
+- O webhook só aceita mensagens assinadas pela Meta, e mensagens repetidas são ignoradas.
+- O painel exige senha e limita tentativas. Senhas curtas impedem a inicialização.
+- Há limite de mensagens por cliente e limite diário de uso da IA.
+- A IA não tem ferramentas: ela não marca, não cancela e não acessa dados de outros clientes.
+- Os registros do sistema não guardam telefones completos nem o texto das mensagens.
+
+Em produção, use HTTPS e mantenha um único processo do Nexa. O banco padrão é SQLite; faça cópia da pasta `data`.
+
+## Como o código está organizado
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| `app/flow.py` | A conversa: menu, chamados, agenda e atendimento humano |
+| `app/text.py` | Entende pedidos e datas sem IA |
+| `app/booking.py` | Horários livres, reservas e calendário |
+| `app/ai.py` | Respostas da IA e a checagem antes do envio |
+| `app/service.py` | Liga canais, conversa e banco de dados |
+| `app/channels/whatsapp.py` | API oficial do WhatsApp |
+| `app/messages.py` | Todos os textos, em português e inglês |
+
+Para rodar os testes: `pip install -r requirements-dev.txt` e `pytest -n auto`.
+
+## English
+
+Run `docker compose up --build`, or `pip install -r requirements.txt` and `python run.py`. Open <http://localhost:8000> to chat as a customer and <http://localhost:8000/panel> to answer as the team. The panel password is in `data/admin_token.txt`.
+
+Set `language: en` and your own business details in `config/business.yaml`. The WhatsApp guide is in [docs/whatsapp.md](docs/whatsapp.md).
+
+## Autor
+
+Wayne Gabriel: [GitHub](https://github.com/waynemldz) · [LinkedIn](https://www.linkedin.com/in/gabrielmldz)
