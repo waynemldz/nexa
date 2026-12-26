@@ -270,3 +270,110 @@ def test_not_understood_shows_the_options(chat):
     chat.send("oi")
     assert "Não entendi bem" in chat.send("asdfgh")
     assert len(chat.titles) == 4
+
+
+MORNING = ["08:00", "09:00", "10:00", "11:00", "Outro dia"]
+
+
+@pytest.mark.parametrize("period", ["de manha~", "de manhã", "pode ser de manhã?", "antes do meio-dia, de manhã"])
+def test_a_period_keeps_the_chosen_day(chat, period):
+    chat.send("agendar")
+    chat.send("sexta")
+    assert "sexta, 05/03" in chat.send(period)
+    assert chat.titles == MORNING
+
+
+def test_a_period_can_come_before_or_with_the_day(chat):
+    chat.send("agendar")
+    chat.send("de tarde")
+    assert "quarta, 03/03" not in chat.titles  # Wednesday only opens in the morning.
+    chat.tap("sexta, 05/03")
+    assert chat.titles[0] == "13:00" and "08:00" not in chat.titles
+    chat.send("menu")
+    chat.send("quero agendar sexta de manhã")
+    assert chat.titles == MORNING
+    chat.send("depois das 16h")
+    assert chat.titles == ["16:00", "17:00", "Outro dia"]
+
+
+def test_an_empty_period_says_so_and_shows_the_day(chat):
+    chat.send("agendar")
+    chat.send("quarta")
+    assert "nesse período em quarta, 03/03" in chat.send("à noite")
+    assert chat.titles == MORNING
+
+
+def test_not_understood_never_loses_the_choice(chat):
+    chat.send("agendar")
+    chat.send("sexta")
+    assert "sexta, 05/03" in chat.send("asdfgh")
+    chat.send("14h")
+    chat.send("Ana")
+    assert "sexta, 05/03 às 14:00" in chat.send("asdfgh")
+    assert "Agendado" in chat.send("sim")
+
+
+def test_any_time_and_next_week(chat):
+    chat.send("agendar")
+    chat.send("semana que vem")
+    assert chat.titles[0] == "segunda, 08/03"
+    chat.send("sexta")
+    chat.send("de tarde")
+    chat.send("tanto faz")
+    assert "sexta, 05/03 às 13:00" in chat.send("Ana")
+
+
+STEPS = {
+    "day": ["agendar"],
+    "time": ["agendar", "sexta"],
+    "name": ["agendar", "sexta às 14h"],
+    "confirm": ["agendar", "sexta às 14h", "Ana"],
+    "support": ["suporte"],
+    "details": ["o aparelho da sala está com defeito", "Adicionar detalhes"],
+    "human": ["atendente"],
+}
+
+
+@pytest.mark.parametrize("step", STEPS)
+@pytest.mark.parametrize("word", ["voltar", "volta", "vltar", "menu"])
+def test_going_back_works_at_every_step(chat, admin, step, word):
+    chat.send("oi")
+    for text in STEPS[step]:
+        chat.send(text)
+    assert "Como posso ajudar" in chat.send(word)
+    assert "Serviços e preços" in chat.titles
+    assert admin.get("overview").json()["appointments"] == []
+
+
+@pytest.mark.parametrize("step", [step for step in STEPS if step != "human"])
+@pytest.mark.parametrize("word", ["cancela", "cancelr", "quero sair"])
+def test_giving_up_works_at_every_step(chat, step, word):
+    chat.send("oi")
+    for text in STEPS[step]:
+        chat.send(text)
+    assert "deixei para lá" in chat.send(word)
+
+
+def test_canceling_the_booking_in_progress(chat):
+    chat.send("agendar")
+    chat.send("sexta")
+    assert "deixei para lá" in chat.send("cancelar agendamento")
+
+
+def test_other_day_and_other_time_can_be_typed(chat):
+    chat.send("agendar")
+    chat.send("sexta")
+    first_page = chat.titles
+    chat.send("mais tarde")
+    assert chat.titles == ["16:00", "17:00", "Outro dia"]
+    chat.send("tem outro horário?")
+    assert chat.titles == first_page
+    chat.send("entre 14h e 16h")
+    assert chat.titles == ["14:00", "15:00", "Outro dia"]
+    chat.send("14h")
+    chat.send("Ana")
+    chat.send("quero mudar o horário")
+    assert chat.titles == first_page
+    chat.send("quero trocar o dia")
+    assert "quarta, 03/03" in chat.titles
+    assert "deixei para lá" in chat.send("não quero mais agendar")

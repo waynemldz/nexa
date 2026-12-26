@@ -2,7 +2,7 @@ from datetime import date, time
 
 import pytest
 
-from app.text import detect_intent, guess_intent, match_option, parse_when
+from app.text import detect_intent, guess_intent, leave_intent, match_option, parse_when, parse_window
 from tests.phrases import CASES
 
 TODAY = date(2027, 3, 1)  # Monday
@@ -116,3 +116,90 @@ def test_typing_an_option(typed, numbers, index):
 )
 def test_spoken_hours(message, moment):
     assert parse_when(message, TODAY)[1] == moment
+
+
+@pytest.mark.parametrize(
+    ("message", "window"),
+    [
+        ("de manha~", (time(0), time(12))),
+        ("de manhã", (time(0), time(12))),
+        ("pela manhaa", (time(0), time(12))),
+        ("à tarde", (time(12), time(18))),
+        ("trade", (time(12), time(18))),
+        ("terça de noite", (time(18), time.max)),
+        ("fim da tarde", (time(16), time(18))),
+        ("depois das 15h", (time(15), time.max)),
+        ("a partir das 2 da tarde", (time(14), time.max)),
+        ("antes das 10", (time(0), time(10))),
+        ("in the morning", (time(0), time(12))),
+        ("after 3pm", (time(15), time.max)),
+        ("amanhã", None),
+        ("8 da manhã", None),
+        ("às 2 da tarde", None),
+        ("boa tarde", None),
+        ("mais tarde", None),
+    ],
+)
+def test_parts_of_the_day(message, window):
+    assert parse_window(message) == window
+
+
+@pytest.mark.parametrize(
+    ("message", "intent"),
+    [
+        *[
+            (text, "menu")
+            for text in (
+                "voltar",
+                "volta",
+                "vltar",
+                "votlar",
+                "voltr",
+                "volta aí",
+                "quero voltar pro menu",
+                "mneu",
+                "menu por favor",
+                "go back",
+                "VOLTAR!!",
+            )
+        ],
+        *[
+            (text, "cancel_flow")
+            for text in ("cancela", "cancelr", "quero sair", "cancela isso", "cancelar tudo", "sair", "quit")
+        ],
+        *[
+            (text, None)
+            for text in (
+                "não quero voltar",
+                "sexta",
+                "meu nome é Ana",
+                "o menu do site não abre",
+                "volta e meia o sistema cai",
+                "não",
+                "quero",
+                "",
+            )
+        ],
+    ],
+)
+def test_wanting_to_leave(message, intent):
+    assert leave_intent(message) == intent
+
+
+@pytest.mark.parametrize("name", ["Saira", "Meno", "Valter", "Walter Volpi", "Ana Cancela Dias", "Sari"])
+def test_names_are_not_commands(name):
+    assert leave_intent(name, is_name=True) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "day"),
+    [
+        ("tersa", date(2027, 3, 2)),
+        ("qunita", date(2027, 3, 4)),
+        ("amnh", date(2027, 3, 2)),
+        ("sex", date(2027, 3, 5)),
+        ("3 de março", date(2027, 3, 3)),
+    ],
+)
+def test_misspelled_days(message, day):
+    assert parse_when(message, TODAY)[0] == day

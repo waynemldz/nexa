@@ -1,7 +1,7 @@
 """The conversation itself: takes one customer message and returns the replies."""
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
@@ -14,14 +14,22 @@ from app.messages import WEEKDAYS as DAY_NAMES
 from app.messages import format_day, format_when, say
 from app.settings import Settings
 from app.text import (
+    Window,
     describes_problem,
     detect_intent,
     exact_intent,
+    gives_up_booking,
     guess_intent,
     is_question,
     is_yes,
     keywords,
+    leave_intent,
     parse_when,
+    parse_window,
+    wants_any_time,
+    wants_next_week,
+    wants_other_day,
+    wants_other_time,
 )
 
 SLOTS_PER_PAGE = 7
@@ -123,6 +131,7 @@ class Flow:
             return self.open_message(text, first=state in ("new", "erased"))
 
         # In the middle of a step, only clear commands leave it.
+        exact = exact or leave_intent(text, is_name=state == "name")
         if exact == "menu":
             return self.with_menu("menu")
         if state == "confirm" and is_yes(text):
@@ -169,7 +178,9 @@ class Flow:
                     return self.schedule_days()
                 case "day":
                     day, _, page = value.partition("|")
-                    return self.schedule_times(date.fromisoformat(day), page=int(page or 0))
+                    return self.schedule_times(
+                        date.fromisoformat(day), page=int(page or 0), window=self.chosen_window()
+                    )
                 case "slot":
                     return self.schedule_pick(datetime.fromisoformat(value))
                 case "confirm":
@@ -201,8 +212,10 @@ class Flow:
             case "my_bookings":
                 return self.my_bookings()
             case "schedule":
-                day, moment = parse_when(text, self.business.now().date(), self.lang)
-                return self.schedule_text(text) if day or moment else self.schedule_days()
+                self.go("idle")
+                details = any(parse_when(text, self.business.now().date(), self.lang)) or parse_window(text)
+                more = details or wants_any_time(text) or wants_next_week(text)
+                return self.schedule_text(text) if more else self.schedule_days()
             case "thanks":
                 return self.with_menu("thanks")
             case "bye" | "cancel_flow":
@@ -303,24 +316,38 @@ class Flow:
 
     # Appointments
 
-    def schedule_days(self, key: str = "schedule_day", **values) -> list[Reply]:
+    def schedule_days(
+        self, key: str = "schedule_day", first: date | None = None, window: Window | None = None, **values
+    ) -> list[Reply]:
         if not self.business.appointments.enabled:
             self.go("idle")
             return self.reply("schedule_off", "human", "menu")
-        days = booking.free_days(self.db, self.business)
+        days = booking.free_days(self.db, self.business, first=first, window=window)
+        if not days and (first or window):
+            key, window = "schedule_period_none", None
+            days = booking.free_days(self.db, self.business)
         if not days:
             self.go("idle")
             return self.reply("schedule_full", "human", "menu")
-        self.go("schedule", replaces=self.contact.data.get("replaces"))
+        self.go("schedule", replaces=self.contact.data.get("replaces"), window=self.pack(window))
         options = [Option(f"day:{day.isoformat()}", format_day(self.lang, day)) for day in days]
         return [Reply(self.say(key, **values), [*options, self.option("menu")])]
 
-    def schedule_times(self, day: date, key: str = "schedule_time", page: int = 0) -> list[Reply]:
+    def schedule_times(
+        self, day: date, key: str = "schedule_time", page: int = 0, window: Window | None = None
+    ) -> list[Reply]:
         slots = booking.free_slots(self.db, self.business, day) if self.business.appointments.enabled else []
         if not slots:
             return self.schedule_days("schedule_day_full", day=format_day(self.lang, day))
-        self.go("schedule", replaces=self.contact.data.get("replaces"), day=day.isoformat())
+        if window:
+            inside = [slot for slot in slots if window[0] <= slot.time() < window[1]]
+            if inside:
+                slots = inside
+            else:
+                key, window = "schedule_period_full", None
+        replaces = self.contact.data.get("replaces")
         page = page if 0 <= page * SLOTS_PER_PAGE < len(slots) else 0
+        self.go("schedule", replaces=replaces, day=day.isoformat(), window=self.pack(window), page=page)
         shown = slots[page * SLOTS_PER_PAGE : (page + 1) * SLOTS_PER_PAGE]
         options = [Option(f"slot:{slot.isoformat()}", f"{slot:%H:%M}") for slot in shown]
         if (page + 1) * SLOTS_PER_PAGE < len(slots):
@@ -328,17 +355,48 @@ class Flow:
         options.append(Option("schedule", self.say("opt_other_day")))
         return [Reply(self.say(key, day=format_day(self.lang, day)), options)]
 
+    @staticmethod
+    def pack(window: Window | None) -> list[str] | None:
+        return [limit.isoformat() for limit in window] if window else None
+
+    def chosen_window(self) -> Window | None:
+        saved = self.contact.data.get("window")
+        return (time.fromisoformat(saved[0]), time.fromisoformat(saved[1])) if saved else None
+
     def schedule_text(self, text: str) -> list[Reply]:
+        if gives_up_booking(text):
+            return self.with_menu("canceled")
+        today = self.business.now().date()
+        chosen = date.fromisoformat(self.contact.data["day"]) if self.contact.data.get("day") else None
+        window = parse_window(text)
+        day, moment = parse_when(text, today, self.lang)
+        if chosen and not (day or moment or window):
+            if wants_other_day(text):
+                return self.schedule_days(window=self.chosen_window())
+            if wants_other_time(text):
+                # Past the last page, start again with the whole day.
+                page = self.contact.data.get("page", -1) + 1
+                slots = booking.free_slots(self.db, self.business, chosen, self.chosen_window())
+                more = page * SLOTS_PER_PAGE < len(slots)
+                return self.schedule_times(
+                    chosen, page=page if more else 0, window=self.chosen_window() if more else None
+                )
+
         intent = detect_intent(text)
+        if intent == "my_bookings" and not booking.upcoming(self.db, self.contact) and "cancel" in text.lower():
+            # Nothing is booked yet: the customer is giving up on this booking.
+            return self.with_menu("canceled")
         if intent in ("prices", "hours", "my_bookings"):
             return self.open_message(text)
-        day, moment = parse_when(text, self.business.now().date(), self.lang)
-        chosen = self.contact.data.get("day")
+
+        if window:
+            # In "depois das 15h" the hour is a limit, not the choice.
+            moment = None
         if day is None and not chosen and text.strip().isdecimal():
             # Asked for a day, "28" is the 28th and not an hour.
-            day, moment = parse_when(f"dia {text}", self.business.now().date(), "pt")
-        if day is None and moment and chosen:
-            day = date.fromisoformat(chosen)
+            day, moment = parse_when(f"dia {text}", today, "pt")
+        day = day or (chosen if moment or window else None)
+
         if day and moment:
             start = datetime.combine(day, moment, self.business.tz)
             slots = booking.free_slots(self.db, self.business, day)
@@ -346,9 +404,25 @@ class Flow:
             if start not in slots and moment.hour < 12 and start + timedelta(hours=12) in slots:
                 start += timedelta(hours=12)
             return self.schedule_pick(start)
+        window = window or self.chosen_window()
+        if wants_any_time(text):
+            first = day or chosen
+            days = [first] if first else booking.free_days(self.db, self.business, 1, window=window)
+            slots = booking.free_slots(self.db, self.business, days[0], window) if days else []
+            return self.schedule_pick(slots[0]) if slots else self.schedule_days()
         if day:
-            return self.schedule_times(day)
-        return self.schedule_days("schedule_day" if moment else "schedule_not_understood")
+            return self.schedule_times(day, window=window)
+        if wants_next_week(text):
+            return self.schedule_days(first=today + timedelta(days=7 - today.weekday()), window=window)
+        if parse_window(text):
+            return self.schedule_days(window=window)
+        # Nothing understood: ask again without losing what was already chosen.
+        if self.contact.state == "confirm":
+            again = self.ask_confirmation()
+            return [Reply(f"{self.say('schedule_confirm_help')}\n\n{again[0].text}", again[0].options)]
+        if chosen:
+            return self.schedule_times(chosen, "schedule_time_not_understood", window=window)
+        return self.schedule_days("schedule_day" if moment else "schedule_not_understood", window=window)
 
     def schedule_pick(self, start: datetime) -> list[Reply]:
         if start.tzinfo is None:
@@ -455,7 +529,7 @@ class Flow:
 
     def in_human_state(self, text: str, option_id: str | None) -> list[Reply]:
         """The assistant stays silent, unless the customer leaves or nobody has answered for hours."""
-        if option_id == "menu" or (not option_id and text.strip().lower() in ("menu", "voltar")):
+        if option_id == "menu" or (not option_id and leave_intent(text) == "menu"):
             return self.with_menu("menu")
         limit = timedelta(hours=self.business.handoff.return_to_bot_after_hours)
         if utcnow() - (self.contact.human_since or datetime.min.replace(tzinfo=UTC)) > limit:

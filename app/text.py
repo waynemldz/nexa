@@ -137,6 +137,54 @@ QUESTION = re.compile(
 )
 
 
+def one_typo_apart(typed: str, word: str) -> bool:
+    """One letter missing, extra, wrong or swapped with its neighbour."""
+    if typed == word:
+        return True
+    short, long = sorted((typed, word), key=len)
+    if len(long) - len(short) > 1:
+        return False
+    start = next((i for i, (a, b) in enumerate(zip(short, long, strict=False)) if a != b), len(short))
+    if len(long) > len(short):
+        return short[start:] == long[start + 1 :]
+    swapped = short[start : start + 2][::-1] == long[start : start + 2] and short[start + 2 :] == long[start + 2 :]
+    return swapped or short[start + 1 :] == long[start + 1 :]
+
+
+LEAVE_WORDS = {"voltar": "menu", "volta": "menu", "menu": "menu", "inicio": "menu", "back": "menu", "retornar": "menu", "anterior": "menu",
+               "cancelar": "cancel_flow", "cancela": "cancel_flow", "cancel": "cancel_flow",
+               "sair": "cancel_flow", "desistir": "cancel_flow", "exit": "cancel_flow", "quit": "cancel_flow"}  # fmt: skip
+LEAVE_FILLER = set(
+    "quero queria vou passo um uma etapa pode posso prefiro por favor para ao o a ai atras tudo isso agora la de no na inicio menu "
+    "agendamento entao mas nao i want to go the please main this it".split()
+)
+
+
+def leave_intent(message: str, is_name: bool = False) -> str | None:
+    """Notice someone who wants to go back or give up, typos included: "vltar", "volta aí", "quero sair"."""
+    words = expand(message).split()
+    if not words or len(words) > 6:
+        return None
+    found = None
+    for word in words:
+        # "Saira" and "Meno" are people, so short words need the exact spelling when asking for a name.
+        shortest = 5 if is_name else 4
+        match = LEAVE_WORDS.get(word) or next(
+            (
+                intent
+                for known, intent in LEAVE_WORDS.items()
+                if len(word) >= 4 and len(known) >= shortest and word[0] == known[0] and one_typo_apart(word, known)
+            ),
+            None,
+        )
+        if match and (found is None or word not in LEAVE_FILLER):
+            found = found or match
+        elif not match and word not in LEAVE_FILLER:
+            return None
+    # "Não quero voltar" is not a request to go back.
+    return None if found and re.search(r"\bnao quero\b", " ".join(words)) else found
+
+
 def exact_intent(message: str) -> str | None:
     return EXACT_LOOKUP.get(normalize(message)) or EXACT_LOOKUP.get(expand(message))
 
@@ -144,6 +192,8 @@ def exact_intent(message: str) -> str | None:
 def detect_intent(message: str) -> str | None:
     """Return a menu intent for short, direct requests; long messages go to the AI."""
     if found := exact_intent(message):
+        return found
+    if (found := leave_intent(message)) == "menu":
         return found
     clean = expand(message)
     words = clean.split()
@@ -245,9 +295,90 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
         return None
 
 
+# Corrected only while booking, where a day or a period is what we expect to read.
+DAY_WORDS = "segunda terca quarta quinta sexta sabado domingo amanha manha tarde noite monday tuesday wednesday thursday friday saturday sunday tomorrow morning afternoon evening".split()
+DAY_SHORTHAND = {"hj": "hoje", "amn": "amanha", "amnh": "amanha", "seg": "segunda", "qua": "quarta", "qui": "quinta",
+                 "sex": "sexta", "sab": "sabado", "dom": "domingo"}  # fmt: skip
+
+
+def _booking_text(message: str) -> str:
+    words = []
+    for word in normalize(message).split():
+        word = DAY_SHORTHAND.get(word, word)
+        if len(word) >= 5 and word not in DAY_WORDS and word not in MONTH_NUMBER:
+            word = next((known for known in DAY_WORDS if one_typo_apart(word, known)), word)
+        words.append(word)
+    return " ".join(words)
+
+
+Window = tuple[time, time]
+PERIODS: tuple[tuple[str, Window], ...] = (
+    (r"\b(fim|final) da tarde\b|\blate afternoon\b", (time(16), time(18))),
+    (
+        r"(?<!\d )(?<!\dh )(?<!horas )\b(manha|manhazinha|cedo|cedinho|morning|antes do almoco|before lunch)\b",
+        (time(0), time(12)),
+    ),
+    (r"(?<!\d da )(?<!mais )\b(tarde|tardezinha|afternoon|depois do almoco|after lunch)\b", (time(12), time(18))),
+    (r"\b(noite|evening|night)\b", (time(18), time.max)),
+)
+
+
+def parse_window(message: str) -> Window | None:
+    """Read a part of the day: "de manhã", "à tarde", "depois das 15h", "before 10"."""
+    clean = re.sub(r"\b(meio dia|noon)\b", "12h", _booking_text(message))
+    if match := re.search(r"\b(depois|a partir|apos|after|from) (?:das?|de|do|as)?\s*(\d.*)", clean):
+        if limit := _parse_time(match[2]) or _parse_time(f"as {match[2]}"):
+            return (limit, time.max)
+    if match := re.search(r"\b(?:entre|between) (?:as )?(\d.*?) (?:e|and) (?:as )?(\d.*)", clean):
+        first, last = _parse_time(match[1]), _parse_time(match[2])
+        if first and last and first < last:
+            return (first, last)
+    if match := re.search(r"\b(antes|ate|before|until) (?:das?|de|do|as)?\s*(\d.*)", clean):
+        if limit := _parse_time(match[2]) or _parse_time(f"as {match[2]}"):
+            return (time(0), limit)
+    if re.search(r"\b(boa|bom|good) (tarde|noite|dia|morning|afternoon|evening)\b", clean) or _parse_time(clean):
+        return None
+    return next((window for pattern, window in PERIODS if re.search(pattern, clean)), None)
+
+
+ANY_TIME = re.compile(
+    r"\b(qualquer (um|uma|dia|hora|horario)|tanto faz|o mais cedo( possivel)?|mais cedo possivel|quanto antes|"
+    r"primeiro (horario|disponivel|livre)|any ?time|any day|earliest|as soon as possible|asap)\b"
+)
+OTHER_DAY = re.compile(
+    r"\b((outr[ao]|mudar?|trocar?|volta(r)?) ((de|o|a|para o|pro|ao) )?(dia|data)|(other|another|change the) (day|date))s?\b"
+)
+OTHER_TIME = re.compile(
+    r"\b(mais tarde|(outr[ao]s?|mais|mudar?|trocar?) ((de|o|a) )?(horarios?|horas?|opcoes)|later|"
+    r"(other|another|more|change the) (times?|options))\b"
+)
+GIVE_UP = re.compile(r"\bnao (quero|vou) (mais )?(agendar|marcar|reservar)\b|\bdont want to (book|schedule)\b")
+NEXT_WEEK = re.compile(r"\b((semana que vem)|(proxima semana)|(outra semana)|(next week))\b")
+
+
+def wants_any_time(message: str) -> bool:
+    return bool(ANY_TIME.search(normalize(message)))
+
+
+def wants_other_day(message: str) -> bool:
+    return bool(OTHER_DAY.search(normalize(message)))
+
+
+def wants_other_time(message: str) -> bool:
+    return bool(OTHER_TIME.search(normalize(message)))
+
+
+def gives_up_booking(message: str) -> bool:
+    return bool(GIVE_UP.search(normalize(message)))
+
+
+def wants_next_week(message: str) -> bool:
+    return bool(NEXT_WEEK.search(normalize(message)))
+
+
 def parse_when(message: str, today: date, language: str = "pt") -> tuple[date | None, time | None]:
     """Read a day and/or a time from free text, e.g. "sexta às 14h" or "tomorrow at 3pm"."""
-    clean = normalize(message)
+    clean = _booking_text(message)
     day, rest = _parse_day(clean, today, language)
     return day, _parse_time(rest)
 
@@ -320,7 +451,7 @@ def _parse_time(clean: str) -> time | None:
         r"\b(\d{1,2}):(\d{2})\s*(?:am|pm|h)?\b",
         r"\b(\d{1,2})\s*h(?:oras?|rs)?\s*(\d{2})?\b",
         r"\b(\d{1,2})()\s*(?:am|pm|a m|p m)\b",
-        r"\b(?:as|at|a partir das|pelas|la pelas) (\d{1,2})()\b",
+        r"\b(?:as|at|pelas|la pelas) (\d{1,2})()\b",
         r"\b(\d{1,2})() da (?:manha|tarde|noite)\b",
         r"^(\d{1,2})()$",
     ):

@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 
 from app.business import Business
 from app.db import Appointment, Contact, utcnow
+from app.text import Window
 
 
-def free_slots(db: Session, business: Business, day: date) -> list[datetime]:
-    """Bookable start times on a day, in the business timezone."""
+def free_slots(db: Session, business: Business, day: date, window: Window | None = None) -> list[datetime]:
+    """Bookable start times on a day, in the business timezone, optionally only in a part of the day."""
     rules = business.appointments
     now = business.now()
     earliest = now + timedelta(hours=rules.min_notice_hours)
@@ -34,15 +35,19 @@ def free_slots(db: Session, business: Business, day: date) -> list[datetime]:
             if start >= earliest and not any(start < end and begin < start + length for begin, end in busy):
                 slots.append(start)
             start += length
-    return slots
+    return [slot for slot in slots if window is None or window[0] <= slot.time() < window[1]]
 
 
-def free_days(db: Session, business: Business, limit: int = 8) -> list[date]:
+def free_days(
+    db: Session, business: Business, limit: int = 8, first: date | None = None, window: Window | None = None
+) -> list[date]:
     today = business.now().date()
     days = []
     for offset in range(business.appointments.max_days_ahead + 1):
         day = today + timedelta(days=offset)
-        if business.ranges_on(day) and free_slots(db, business, day):
+        if first and day < first:
+            continue
+        if business.ranges_on(day) and free_slots(db, business, day, window):
             days.append(day)
             if len(days) == limit:
                 break
