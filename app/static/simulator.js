@@ -22,6 +22,7 @@ function applyLanguage(data) {
   $('title').textContent = `${data.assistant} · ${data.company}`;
   $('subtitle').textContent = text.subtitle;
   for (const id of ['restart', 'panel', 'send']) $(id).textContent = text[id];
+  $('panel').hidden = !data.panel;
   $('text').placeholder = text.placeholder;
   $('text').setAttribute('aria-label', text.placeholder);
 }

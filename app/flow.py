@@ -9,11 +9,20 @@ from sqlalchemy.orm import Session
 from app import ai, booking
 from app.business import WEEKDAYS as DAY_KEYS
 from app.business import Business
-from app.db import Appointment, Contact, Message, Ticket, Usage, utcnow
+from app.db import Appointment, Contact, Event, Message, Ticket, Usage, utcnow
 from app.messages import WEEKDAYS as DAY_NAMES
 from app.messages import format_day, format_when, say
 from app.settings import Settings
-from app.text import describes_problem, detect_intent, exact_intent, is_yes, keywords, parse_when
+from app.text import (
+    describes_problem,
+    detect_intent,
+    exact_intent,
+    guess_intent,
+    is_question,
+    is_yes,
+    keywords,
+    parse_when,
+)
 
 SLOTS_PER_PAGE = 7
 
@@ -40,6 +49,8 @@ class Flow:
         self.lang = business.language
         # What the team should hear about once the changes are saved.
         self.notifications: list[str] = []
+        # The same, structured, for a connected platform: (type, data).
+        self.events: list[tuple[str, dict]] = []
 
     # Helpers
 
@@ -103,7 +114,12 @@ class Flow:
             return self.reply("media", "human", "menu")
         if option_id:
             return self.choose(option_id)
-        if state in ("idle", "new", "erased", "delete_confirm"):
+        if state == "guess":
+            if is_yes(text):
+                return self.choose(self.contact.data["option"])
+            if exact == "bye":
+                return self.with_menu("menu")
+        if state in ("idle", "new", "erased", "delete_confirm", "guess"):
             return self.open_message(text, first=state in ("new", "erased"))
 
         # In the middle of a step, only clear commands leave it.
@@ -145,6 +161,8 @@ class Flow:
                     if ticket and ticket.contact_id == self.contact.id and ticket.status == "open":
                         self.go("details", ticket=ticket.id)
                         return self.reply("details_ask", id=ticket.id)
+                case "hours":
+                    return self.opening_hours()
                 case "human":
                     return self.start_human()
                 case "schedule":
@@ -193,7 +211,23 @@ class Flow:
         self.go("idle")
         if answer := self.ask(text):
             return [Reply(answer, [self.option("human"), self.option("menu")])]
-        return [Reply(self.say("unknown"), sorted(self.menu_options(), key=lambda option: option.id != "human"))]
+        return self.not_understood(text)
+
+    def not_understood(self, text: str) -> list[Reply]:
+        guess = guess_intent(text)
+        available = {
+            "schedule": self.business.appointments.enabled,
+            "my_bookings": bool(booking.upcoming(self.db, self.contact)),
+            "hours": bool(self.business.hours),
+        }
+        if guess and available.get(guess, True):
+            self.go("guess", option=guess)
+            option = self.option(guess)
+            others = [self.option(name) for name in ("human", "menu") if name != guess]
+            return [Reply(self.say("guess", option=option.title), [option, *others])]
+        # A real question deserves "I don't know"; anything else, "I didn't get it".
+        key = "unknown" if is_question(text) else "not_understood"
+        return [Reply(self.say(key), sorted(self.menu_options(), key=lambda option: option.id != "human"))]
 
     def ask(self, question: str) -> str | None:
         return ai.answer(self.db, self.settings, self.business, self.contact, question)
@@ -250,6 +284,7 @@ class Flow:
         self.db.flush()
         self.go("idle")
         self.notifications.append(f"🎫 #{ticket.id} {self.contact.name}\n{ticket.description[:500]}")
+        self.events.append(("ticket.created", {"ticket": {"id": ticket.id, "description": ticket.description}}))
         options = [
             self.option("human"),
             Option(f"add_details:{ticket.id}", self.say("opt_add_details")),
@@ -263,6 +298,7 @@ class Flow:
         if ticket is None or ticket.status != "open":
             return self.support_description(text)
         ticket.description = f"{ticket.description}\n{' '.join(text.split())}"[:6000]
+        self.events.append(("ticket.updated", {"ticket": {"id": ticket.id, "description": ticket.description}}))
         return self.reply("details_added", "human", "menu", id=ticket.id)
 
     # Appointments
@@ -297,10 +333,19 @@ class Flow:
         if intent in ("prices", "hours", "my_bookings"):
             return self.open_message(text)
         day, moment = parse_when(text, self.business.now().date(), self.lang)
-        if day is None and moment and (chosen := self.contact.data.get("day")):
+        chosen = self.contact.data.get("day")
+        if day is None and not chosen and text.strip().isdecimal():
+            # Asked for a day, "28" is the 28th and not an hour.
+            day, moment = parse_when(f"dia {text}", self.business.now().date(), "pt")
+        if day is None and moment and chosen:
             day = date.fromisoformat(chosen)
         if day and moment:
-            return self.schedule_pick(datetime.combine(day, moment, self.business.tz))
+            start = datetime.combine(day, moment, self.business.tz)
+            slots = booking.free_slots(self.db, self.business, day)
+            # "às 3" at a place that is closed at 3 in the morning means 15:00.
+            if start not in slots and moment.hour < 12 and start + timedelta(hours=12) in slots:
+                start += timedelta(hours=12)
+            return self.schedule_pick(start)
         if day:
             return self.schedule_times(day)
         return self.schedule_days("schedule_day" if moment else "schedule_not_understood")
@@ -346,7 +391,19 @@ class Flow:
         when = format_when(self.lang, start)
         self.go("idle")
         self.notifications.append(f"📅 {when}\n{appointment.name}")
+        if replaces:
+            self.events.append(("appointment.canceled", {"appointment": {"id": replaces}}))
+        self.events.append(("appointment.booked", {"appointment": self.appointment_data(appointment)}))
         return self.reply("schedule_booked", "menu", when=when, name=appointment.name)
+
+    def appointment_data(self, item: Appointment) -> dict:
+        zone = self.business.tz
+        return {
+            "id": item.id,
+            "name": item.name,
+            "starts_at": item.starts_at.astimezone(zone).isoformat(),
+            "ends_at": item.ends_at.astimezone(zone).isoformat(),
+        }
 
     def my_bookings(self) -> list[Reply]:
         self.go("idle")
@@ -381,6 +438,7 @@ class Flow:
         item.status = "canceled"
         self.go("idle")
         self.notifications.append(f"❌ {when}\n{item.name}")
+        self.events.append(("appointment.canceled", {"appointment": self.appointment_data(item)}))
         return self.reply("booking_canceled", "menu", when=when)
 
     # Human handoff
@@ -410,10 +468,11 @@ class Flow:
         for item in booking.upcoming(self.db, self.contact):
             when = format_when(self.lang, item.starts_at.astimezone(self.business.tz))
             self.notifications.append(f"❌ {when}")
-        for model in (Message, Ticket, Appointment, Usage):
+        for model in (Message, Ticket, Appointment, Usage, Event):
             self.db.execute(delete(model).where(model.contact_id == self.contact.id))
         self.contact.name = ""
         self.contact.human_since = None
         # The contact row itself is removed by the cleanup job, after this reply is delivered.
         self.go("erased")
+        self.events.append(("contact.deleted", {}))
         return self.reply("deleted")

@@ -12,14 +12,15 @@ from sqlalchemy import delete, exists, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import integration
 from app.business import get_business
 from app.channels import whatsapp
 from app.channels.whatsapp import Incoming
-from app.db import Appointment, Contact, Message, Ticket, Usage, new_session, utcnow
+from app.db import Appointment, Contact, Event, Message, Ticket, Usage, new_session, utcnow
 from app.flow import Flow, Option, Reply
 from app.messages import say
 from app.settings import get_settings
-from app.text import normalize
+from app.text import match_option
 
 logger = logging.getLogger(__name__)
 
@@ -86,15 +87,13 @@ def _find_contact(db: Session, channel: str, incoming: Incoming) -> Contact:
 
 
 def _typed_option(contact: Contact, channel: str, last: Message | None, text: str) -> str | None:
-    """Let the customer type an option's number or its exact title."""
+    """Let the customer type an option instead of tapping it."""
     if last is None or not last.options or contact.state in ("human", "stopped"):
         return None
-    clean = normalize(text)
-    # Only the text channel shows numbers. Elsewhere "8" while booking means 8 o'clock.
-    numbers_shown = channel == "connector" or contact.state in ("idle", "delete_confirm")
-    if numbers_shown and clean.isdecimal() and 1 <= int(clean) <= len(last.options):
-        return last.options[int(clean) - 1]["id"]
-    return next((option["id"] for option in last.options if normalize(option["title"]) == clean), None)
+    # Only the connector shows numbers. Elsewhere "8" while booking means 8 o'clock or the 8th.
+    numbers = channel == "connector" or contact.state in ("idle", "guess", "delete_confirm")
+    index = match_option(text, [option["title"] for option in last.options], numbers)
+    return None if index is None else last.options[index]["id"]
 
 
 def handle_incoming(channel: str, incoming: Incoming) -> None:
@@ -132,6 +131,7 @@ def _handle(channel: str, incoming: Incoming) -> None:
             db.rollback()
             return
 
+        state_before = contact.state
         flow = Flow(db, settings, business, contact)
         if hits > settings.messages_per_minute:
             replies = [Reply(say(business.language, "slow_down"))]
@@ -146,6 +146,7 @@ def _handle(channel: str, incoming: Incoming) -> None:
                 logger.exception("Conversation error for %s", mask(incoming.address))
                 db.rollback()
                 flow.notifications.clear()
+                flow.events.clear()
                 replies = [
                     Reply(
                         say(business.language, "error"),
@@ -153,11 +154,28 @@ def _handle(channel: str, incoming: Incoming) -> None:
                     )
                 ]
         outgoing = [_queue(db, contact, "bot", reply.text, [vars(item) for item in reply.options]) for reply in replies]
+        flow.events += _handoff_events(db, contact, state_before, text)
+        integration.record(db, settings, contact, flow.events)
         db.commit()
 
     deliver(channel, outgoing)
+    integration.wake.set()
     for notification in flow.notifications:
         notify(notification)
+
+
+def _handoff_events(db: Session, contact: Contact, before: str, text: str) -> list[tuple[str, dict]]:
+    if contact.state == "human" and before == "human":
+        return [("message.received", {"text": text})]
+    if contact.state == "human":
+        rows = db.scalars(
+            select(Message).where(Message.contact_id == contact.id).order_by(Message.id.desc()).limit(20)
+        ).all()
+        history = [{"author": row.author, "text": row.text, "at": row.created_at.isoformat()} for row in reversed(rows)]
+        return [("handoff.started", {"history": history})]
+    if before == "human" and contact.state != "erased":
+        return [("handoff.ended", {"stopped": contact.state == "stopped"})]
+    return []
 
 
 def _queue(db: Session, contact: Contact, author: str, text: str, options: list[dict] | None = None) -> Outgoing:
@@ -185,12 +203,24 @@ def deliver(channel: str, outgoing: list[Outgoing]) -> None:
 
 def mark_failed(external_ids: list[str]) -> None:
     with new_session() as db:
+        rows = db.execute(
+            select(Message, Contact)
+            .join(Contact)
+            .where(Message.external_id.in_(external_ids), Message.author == "agent", Message.status != "failed")
+        ).all()
+        for message, contact in rows:
+            data = {"message_id": message.id, "text": message.text}
+            integration.record(db, get_settings(), contact, [("message.failed", data)])
         db.execute(update(Message).where(Message.external_id.in_(external_ids)).values(status="failed"))
         db.commit()
+    integration.wake.set()
 
 
 def agent_reply(contact_id: int, text: str) -> str | None:
-    """Send a message written by the team. Returns an error code, or None on success."""
+    """Send a message written by the team, from the panel or from another platform.
+
+    Returns an error code, or None on success.
+    """
     with new_session() as db:
         contact = db.get(Contact, contact_id)
         if contact is None:
@@ -249,6 +279,7 @@ def cleanup() -> None:
         db.execute(delete(Message).where(Message.created_at < limit))
         db.execute(delete(Ticket).where(Ticket.status == "closed", Ticket.closed_at < limit))
         db.execute(delete(Appointment).where(Appointment.ends_at < limit))
+        db.execute(delete(Event).where(Event.status != "pending", Event.created_at < utcnow() - timedelta(days=7)))
         db.execute(delete(Usage).where(Usage.day < limit.date().isoformat()))
         in_use = [exists().where(model.contact_id == Contact.id) for model in (Ticket, Appointment)]
         forgotten = select(Contact.id).where(Contact.last_activity_at < limit, *(~used for used in in_use))

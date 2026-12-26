@@ -11,6 +11,7 @@ ignore = ["S101", "B008"]
 "app/messages.py" = ["E501"]
 "app/text.py" = ["E501"]
 "tests/*" = ["S"]
+"tests/phrases.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

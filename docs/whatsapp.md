@@ -12,6 +12,8 @@
    | `WHATSAPP_APP_SECRET` | Configurações básicas do aplicativo, em Chave Secreta. |
    | `WHATSAPP_VERIFY_TOKEN` | Você inventa. Use um texto longo e aleatório. |
 
+   Defina também quem recebe os clientes que pedem uma pessoa: `PANEL_ENABLED=true` ou a [sua plataforma](integracao.md). Sem isso, o Nexa não inicia.
+
 3. O Nexa precisa de um endereço HTTPS público. Para testar no seu computador, use um túnel, por exemplo `cloudflared tunnel --url http://localhost:8000`.
 4. Reinicie o Nexa. No webhook do WhatsApp, informe `https://SEU-ENDERECO/webhook` e o mesmo `WHATSAPP_VERIFY_TOKEN`. Depois, assine o campo `messages`.
 5. Com o número de teste, cadastre o seu telefone como destinatário e mande "oi".
@@ -25,7 +27,7 @@ Regras da Meta que o Nexa segue:
 
 O conector usa o `whatsapp-web.js`, que não é oficial. **O WhatsApp não permite esse tipo de cliente e pode bloquear o número. Use um número reserva.** Algumas dependências dele também têm alertas de segurança ainda sem correção, então não o deixe em um servidor.
 
-1. Preencha `CONNECTOR_TOKEN` no `.env` com 16 caracteres ou mais e reinicie o Nexa.
+1. Preencha `CONNECTOR_TOKEN` no `.env` com 16 caracteres ou mais, escolha quem responde como acima e reinicie o Nexa.
 2. Com Node.js 20.12 ou mais novo:
 
    ```bash

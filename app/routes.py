@@ -132,6 +132,7 @@ def simulator_read(user: Annotated[str, Query(pattern=r"^[a-f0-9]{32}$")], after
             "company": business.company,
             "assistant": business.assistant_name,
             "language": business.language,
+            "panel": get_settings().panel_on,
             "messages": [_message(row) for row in rows],
         }
 
@@ -188,7 +189,7 @@ def connector_failed(message_id: int):
     return {"status": "ok"}
 
 
-# Team panel
+# Team API, used by the built-in panel and by a connected platform
 
 
 class AgentMessage(BaseModel):
@@ -237,6 +238,8 @@ def calendar_token(settings: Settings) -> str:
 
 @router.get("/panel")
 def panel_page():
+    if not get_settings().panel_on:
+        raise HTTPException(404)
     return FileResponse(STATIC / "panel.html")
 
 

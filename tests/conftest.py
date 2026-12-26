@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app import business, db, service, settings
 
 ADMIN = "test-admin-token-123"
-TEST_VARS = ("AI_", "WHATSAPP_", "NOTIFY_", "CONNECTOR_", "SIMULATOR_", "DATABASE_", "ADMIN_")
+TEST_VARS = ("AI_", "WHATSAPP_", "NOTIFY_", "CONNECTOR_", "SIMULATOR_", "DATABASE_", "ADMIN_", "PANEL_", "INTEGRATION_")
 
 
 @pytest.fixture

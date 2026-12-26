@@ -114,6 +114,20 @@ class Appointment(Base):
     )
 
 
+class Event(Base):
+    """Something another platform must hear about. Kept here until it is delivered."""
+
+    __tablename__ = "events"
+    __table_args__ = NEVER_REUSE_IDS
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contact_id: Mapped[int] = mapped_column(index=True)
+    type: Mapped[str] = mapped_column(String(40))
+    data: Mapped[dict]
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Usage(Base):
     """AI calls per day, so the cost limits survive a restart. contact_id 0 is the total."""
 

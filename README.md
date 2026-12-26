@@ -31,14 +31,15 @@ A senha do painel fica em `data/admin_token.txt`.
 Depois, abra:
 
 - **Simulador:** <http://localhost:8000>, para conversar como se fosse um cliente.
-- **Painel da equipe:** <http://localhost:8000/panel>, para responder clientes e ver chamados e agenda.
+- **Painel da equipe (opcional):** <http://localhost:8000/panel>, para responder clientes e ver chamados e agenda.
 
 ## O que ele faz
 
 - **Preços e horários** tirados de um único arquivo, `config/business.yaml`.
 - **Chamados** com protocolo e a descrição escrita pelo cliente.
 - **Agenda real:** calcula os horários livres, entende "sexta às 14h", impede dois clientes no mesmo horário, remarca e cancela. A agenda pode ser assinada no Google Agenda ou Outlook.
-- **Atendimento humano:** o assistente fica em silêncio enquanto a equipe responde pelo painel, e volta a ajudar se ninguém responder.
+- **Atendimento humano:** o assistente fica em silêncio enquanto a equipe responde, na sua própria plataforma ou no painel que já vem pronto, e volta a ajudar se ninguém responder.
+- **Entende o jeito de digitar:** erros comuns, abreviações como "qnto custa" e opções escritas em vez de tocadas, mesmo sem IA. Na dúvida, pergunta "você quis dizer...?".
 - **IA opcional:** responde perguntas abertas só com as informações da empresa. Se a resposta trouxer preço, desconto, link ou telefone que a empresa não informou, ela é bloqueada e o cliente recebe a opção de falar com a equipe.
 - **Privacidade:** o cliente pode escrever `parar` ou `apagar meus dados`, e conversas antigas são apagadas sozinhas.
 
@@ -54,6 +55,8 @@ Depois, abra:
    ```
 
 4. Para usar no WhatsApp, siga [docs/whatsapp.md](docs/whatsapp.md).
+
+5. Escolha onde a equipe responde: [na sua plataforma](docs/integracao.md), pela API, ou no painel, com `PANEL_ENABLED=true`. Fora do simulador, o painel vem desligado.
 
 Reinicie o Nexa depois de cada mudança.
 
@@ -76,6 +79,7 @@ Em produção, use HTTPS e mantenha um único processo do Nexa. O banco padrão 
 | `app/booking.py` | Horários livres, reservas e calendário |
 | `app/ai.py` | Respostas da IA e a checagem antes do envio |
 | `app/service.py` | Liga canais, conversa e banco de dados |
+| `app/integration.py` | Eventos para a plataforma do cliente |
 | `app/channels/whatsapp.py` | API oficial do WhatsApp |
 | `app/messages.py` | Todos os textos, em português e inglês |
 
@@ -85,7 +89,7 @@ Para rodar os testes: `pip install -r requirements-dev.txt` e `pytest -n auto`.
 
 Run `docker compose up --build`, or `pip install -r requirements.txt` and `python run.py`. Open <http://localhost:8000> to chat as a customer and <http://localhost:8000/panel> to answer as the team. The panel password is in `data/admin_token.txt`.
 
-Set `language: en` and your own business details in `config/business.yaml`. The WhatsApp guide is in [docs/whatsapp.md](docs/whatsapp.md).
+Set `language: en` and your own business details in `config/business.yaml`. The guides are in [docs/whatsapp.md](docs/whatsapp.md) and, to answer customers from your own platform instead of the optional panel, [docs/integracao.md](docs/integracao.md).
 
 ## Autor
 

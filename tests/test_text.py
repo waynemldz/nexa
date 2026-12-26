@@ -2,7 +2,8 @@ from datetime import date, time
 
 import pytest
 
-from app.text import detect_intent, parse_when
+from app.text import detect_intent, guess_intent, match_option, parse_when
+from tests.phrases import CASES
 
 TODAY = date(2027, 3, 1)  # Monday
 
@@ -16,7 +17,7 @@ TODAY = date(2027, 3, 1)  # Monday
         ("Isso não resolveu, preciso muito falar com uma pessoa de verdade agora por favor", "human"),
         ("não quero falar com atendente", None),
         ("quanto custa?", "prices"),
-        ("presos", None),
+        ("presos", "prices"),
         ("suporte técnico", "support"),
         ("agendamneto", "schedule"),
         ("quero agendar", "schedule"),
@@ -78,3 +79,40 @@ def test_dates_in_portuguese(message, day, moment):
 )
 def test_dates_in_english(message, day, moment):
     assert parse_when(message, TODAY, "en") == (day, moment)
+
+
+@pytest.mark.parametrize(("phrase", "intent"), CASES)
+def test_everyday_phrases(phrase, intent):
+    assert detect_intent(phrase) == intent
+
+
+def test_uncertain_messages_are_only_a_guess():
+    assert detect_intent("tem desconto?") is None and guess_intent("tem desconto?") == "prices"
+    assert guess_intent("meu cachorro é lindo") is None
+
+
+@pytest.mark.parametrize(
+    ("typed", "numbers", "index"),
+    [
+        ("2", True, 1),
+        ("2", False, None),
+        ("opção 2", False, 1),
+        ("9", True, None),
+        ("a primeira", False, 0),
+        ("SERVICOS E PRECOS", False, 0),
+        ("Agendar horario", False, 2),
+        ("agendar orario", False, 2),
+        ("suporte", False, 1),
+        ("quero", False, None),
+    ],
+)
+def test_typing_an_option(typed, numbers, index):
+    titles = ["Serviços e preços", "Pedir suporte", "Agendar horário", "Falar com atendente"]
+    assert match_option(typed, titles, numbers) == index
+
+
+@pytest.mark.parametrize(
+    ("message", "moment"), [("às duas da tarde", time(14)), ("9 e meia", time(9, 30)), ("amanhã às dez", time(10))]
+)
+def test_spoken_hours(message, moment):
+    assert parse_when(message, TODAY)[1] == moment

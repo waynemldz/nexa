@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__, routes, service
+from app import __version__, integration, routes, service
 from app.business import get_business
 from app.db import get_engine
 from app.settings import get_settings
@@ -39,20 +39,25 @@ async def lifespan(_: FastAPI):
     get_engine()
     stop = threading.Event()
     threading.Thread(target=_cleanup_loop, args=(stop,), daemon=True).start()
+    if settings.integration_webhook_url:
+        threading.Thread(target=integration.delivery_loop, args=(stop,), daemon=True).start()
     channels = {
         "WhatsApp Cloud API": settings.cloud_enabled,
         "QR connector": settings.connector_enabled,
         "simulator": settings.simulator_on,
     }
+    team = {"built-in panel": settings.panel_on, "your platform": bool(settings.integration_webhook_url)}
     logger.info(
-        "Nexa %s for %s. Channels: %s. AI: %s",
+        "Nexa %s for %s. Channels: %s. Team answers in: %s. AI: %s",
         __version__,
         business.company,
         ", ".join(name for name, on in channels.items() if on) or "none",
+        ", ".join(name for name, on in team.items() if on) or "nowhere",
         settings.ai_provider,
     )
     yield
     stop.set()
+    integration.wake.set()
 
 
 app = FastAPI(title="Nexa", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -87,7 +92,8 @@ async def invalid_json(_: Request, __: json.JSONDecodeError):
 
 @app.get("/", include_in_schema=False)
 def home():
-    return RedirectResponse("/simulator" if get_settings().simulator_on else "/panel")
+    settings = get_settings()
+    return RedirectResponse("/simulator" if settings.simulator_on else "/panel" if settings.panel_on else "/health")
 
 
 app.include_router(routes.router)

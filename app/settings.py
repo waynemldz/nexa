@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     # None means "on until a real WhatsApp channel is configured".
     simulator_enabled: bool | None = None
 
+    # The built-in team panel. None means "only while the simulator is on".
+    panel_enabled: bool | None = None
+
+    # Another platform that receives the events and answers through /api.
+    integration_webhook_url: str = ""
+    integration_secret: SecretStr = SecretStr("")
+
     ai_provider: str = Field(default="none", pattern="^(none|gemini|openai)$")
     ai_api_key: SecretStr = SecretStr("")
     ai_model: str = ""
@@ -64,6 +71,10 @@ class Settings(BaseSettings):
         return self.simulator_enabled
 
     @property
+    def panel_on(self) -> bool:
+        return self.simulator_on if self.panel_enabled is None else self.panel_enabled
+
+    @property
     def db_url(self) -> str:
         return self.database_url or f"sqlite:///{(self.data_dir / 'nexa.db').as_posix()}"
 
@@ -76,7 +87,17 @@ class Settings(BaseSettings):
                 "WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN are required with the WhatsApp Cloud API: "
                 "without them anyone could send fake messages to the webhook."
             )
-        for name in ("admin_token", "connector_token"):
+        if self.integration_webhook_url and not self.integration_secret.get_secret_value():
+            raise RuntimeError(
+                "INTEGRATION_SECRET is required with INTEGRATION_WEBHOOK_URL: "
+                "your platform uses it to check that an event really came from Nexa."
+            )
+        if (self.cloud_enabled or self.connector_enabled) and not (self.panel_on or self.integration_webhook_url):
+            raise RuntimeError(
+                "Nobody would receive customers who ask for a person. "
+                "Set INTEGRATION_WEBHOOK_URL to use your own platform, or PANEL_ENABLED=true to use the built-in panel."
+            )
+        for name in ("admin_token", "connector_token", "integration_secret"):
             value = getattr(self, name).get_secret_value()
             if value and len(value) < 16:
                 raise RuntimeError(f"{name.upper()} must have at least 16 characters.")

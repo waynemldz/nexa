@@ -17,6 +17,7 @@ def meta(env):
     env.setenv("WHATSAPP_PHONE_NUMBER_ID", "555")
     env.setenv("WHATSAPP_APP_SECRET", SECRET)
     env.setenv("WHATSAPP_VERIFY_TOKEN", "verify")
+    env.setenv("PANEL_ENABLED", "true")
     env.setenv("NOTIFY_WHATSAPP", "5511900000000")
     sent = []
 

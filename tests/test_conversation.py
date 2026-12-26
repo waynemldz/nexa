@@ -244,3 +244,29 @@ def test_a_long_complaint_becomes_a_ticket_right_away(chat, admin):
     assert "Protocolo #1" in chat.send(complaint)
     assert admin.get("overview").json()["tickets"][0]["description"] == complaint
     assert "Descreva" in chat.send("eu quero abrir um chamado")
+
+
+def test_a_booking_made_only_by_typing(chat):
+    chat.send("oii")
+    chat.send("tem vaga?")
+    assert "sexta, 05/03" in chat.send("5")
+    # Nobody books at 3 in the morning here.
+    chat.send("às 3")
+    assert "sexta, 05/03 às 15:00" in chat.send("Ana")
+    assert "Agendado" in chat.send("pode sim")
+
+
+def test_a_guess_is_confirmed_before_acting(chat):
+    chat.send("oi")
+    assert "Você quis dizer *Serviços e preços*" in chat.send("tem desconto?")
+    assert "R$ 120,00" in chat.send("sim")
+    chat.send("tem desconto?")
+    assert "Como posso ajudar" in chat.send("não")
+    chat.send("tem desconto?")
+    assert "quarta, 03/03" in str(chat.send("quero agendar") and chat.titles)
+
+
+def test_not_understood_shows_the_options(chat):
+    chat.send("oi")
+    assert "Não entendi bem" in chat.send("asdfgh")
+    assert len(chat.titles) == 4
