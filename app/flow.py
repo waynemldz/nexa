@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import ai, booking
@@ -15,6 +15,7 @@ from app.messages import format_day, format_day_period, format_period, format_wh
 from app.settings import Settings
 from app.text import (
     Window,
+    asks_about_waiting,
     describes_problem,
     detect_intent,
     exact_intent,
@@ -77,11 +78,11 @@ class Flow:
         return [Reply(self.say(key, **values), [self.option(name) for name in options])]
 
     def menu_options(self) -> list[Option]:
-        names = ["prices", "support", "human"]
+        names = ["prices", "human"]
         if self.business.appointments.enabled:
-            names.insert(2, "schedule")
+            names.insert(1, "schedule")
             if booking.upcoming(self.db, self.contact):
-                names.insert(3, "my_bookings")
+                names.insert(2, "my_bookings")
         return [Option(name, self.say(f"opt_{name}"), self.say(f"about_{name}")) for name in names]
 
     def with_menu(self, key: str) -> list[Reply]:
@@ -113,6 +114,7 @@ class Flow:
             return [Reply(self.say("delete_ask"), [Option("delete_confirm", self.say("opt_delete")), self.keep()])]
         if exact == "stop":
             self.go("stopped")
+            self.contact.human_since = None
             return self.reply("stopped")
         if state == "stopped":
             return self.welcome() if exact == "menu" or option_id == "menu" else []
@@ -120,7 +122,8 @@ class Flow:
             return self.in_human_state(text, option_id)
 
         if is_media:
-            return self.reply("media", "human", "menu")
+            # What the file is still reaches whoever will answer.
+            return self.add_details(text) if self.waiting_ticket() else self.reply("media", "human", "menu")
         if option_id:
             return self.choose(option_id)
         if state == "guess":
@@ -140,11 +143,12 @@ class Flow:
         if exact in ("cancel_flow", "bye"):
             return self.with_menu("canceled")
         intent = detect_intent(text)
+        if state == "describe":
+            return self.describe(text, insists=intent == "human" and len(text.split()) <= 5)
         if intent == "human" and len(text.split()) <= 5:
             return self.start_human()
         handler = {
-            "support": self.support_description,
-            "details": self.support_details,
+            "details": self.add_details,
             "schedule": self.schedule_text,
             "confirm": self.schedule_text,
             "name": self.schedule_name,
@@ -163,9 +167,6 @@ class Flow:
                     return self.with_menu("menu")
                 case "prices":
                     return self.prices()
-                case "support":
-                    self.go("support")
-                    return self.reply("support_ask")
                 case "add_details":
                     ticket = self.db.get(Ticket, int(value))
                     if ticket and ticket.contact_id == self.contact.id and ticket.status == "open":
@@ -173,7 +174,7 @@ class Flow:
                         return self.reply("details_ask", id=ticket.id)
                 case "hours":
                     return self.opening_hours()
-                case "human":
+                case "human" | "support":
                     return self.start_human()
                 case "schedule":
                     return self.schedule_days()
@@ -198,6 +199,8 @@ class Flow:
 
     def open_message(self, text: str, first: bool = False) -> list[Reply]:
         intent = detect_intent(text)
+        if self.waiting_ticket() and asks_about_waiting(text):
+            return self.start_human()
         if intent == "menu" or (first and intent in (None, "thanks", "bye", "cancel_flow")):
             welcome = self.welcome()
             if first and intent is None and (answer := self.ask(text)):
@@ -208,10 +211,8 @@ class Flow:
                 return self.price_question(text)
             case "hours" if self.business.hours:
                 return self.opening_hours()
-            case "support":
-                return self.support_description(text) if describes_problem(text) else self.choose("support")
-            case "human":
-                return self.start_human()
+            case "support" | "human":
+                return self.pass_to_team(text) if describes_problem(text) else self.start_human()
             case "my_bookings":
                 return self.my_bookings()
             case "schedule":
@@ -227,10 +228,14 @@ class Flow:
         self.go("idle")
         if answer := self.ask(text):
             return [Reply(answer, [self.option("human"), self.option("menu")])]
+        if self.waiting_ticket():
+            # Most likely more about what the team is about to answer.
+            return self.start_human() if asks_about_waiting(text) else self.add_details(text)
         return self.not_understood(text)
 
     def not_understood(self, text: str) -> list[Reply]:
         guess = guess_intent(text)
+        guess = "human" if guess == "support" else guess
         available = {
             "schedule": self.business.appointments.enabled,
             "my_bookings": bool(booking.upcoming(self.db, self.contact)),
@@ -287,35 +292,6 @@ class Flow:
         names = ["schedule", "human"] if self.business.appointments.enabled else ["human"]
         options = [self.option(name) for name in [*names, "menu"]]
         return [Reply("\n".join([self.say("hours"), *days]), options)]
-
-    # Support tickets
-
-    def support_description(self, text: str) -> list[Reply]:
-        description = " ".join(text.split())
-        if len(description) < 8:
-            self.go("support")
-            return self.reply("support_short")
-        ticket = Ticket(contact_id=self.contact.id, description=description[:2000])
-        self.db.add(ticket)
-        self.db.flush()
-        self.go("idle")
-        self.notifications.append(f"🎫 #{ticket.id} {self.contact.name}\n{ticket.description[:500]}")
-        self.events.append(("ticket.created", {"ticket": {"id": ticket.id, "description": ticket.description}}))
-        options = [
-            self.option("human"),
-            Option(f"add_details:{ticket.id}", self.say("opt_add_details")),
-            self.option("menu"),
-        ]
-        return [Reply(self.say("ticket_created", id=ticket.id, description=ticket.description[:300]), options)]
-
-    def support_details(self, text: str) -> list[Reply]:
-        ticket = self.db.get(Ticket, self.contact.data.get("ticket"))
-        self.go("idle")
-        if ticket is None or ticket.status != "open":
-            return self.support_description(text)
-        ticket.description = f"{ticket.description}\n{' '.join(text.split())}"[:6000]
-        self.events.append(("ticket.updated", {"ticket": {"id": ticket.id, "description": ticket.description}}))
-        return self.reply("details_added", "human", "menu", id=ticket.id)
 
     # Appointments
 
@@ -532,19 +508,71 @@ class Flow:
 
     # Human handoff
 
+    def waiting_ticket(self) -> Ticket | None:
+        """The request this customer is waiting for the team to answer."""
+        if self.contact.human_since is None:
+            return None
+        return self.db.scalar(
+            select(Ticket)
+            .where(Ticket.contact_id == self.contact.id, Ticket.status == "open")
+            .order_by(Ticket.id.desc())
+            .limit(1)
+        )
+
     def start_human(self) -> list[Reply]:
-        self.go("human")
+        """Ask what it is about first, so the team can answer right away."""
+        if ticket := self.waiting_ticket():
+            self.go("idle")
+            return self.reply("human_waiting", "menu", id=ticket.id, when=self.when_team_answers())
+        self.go("describe")
+        return self.reply("human_ask")
+
+    def describe(self, text: str, insists: bool) -> list[Reply]:
+        if insists:
+            # Asked twice: nobody has to explain themselves to reach a person.
+            return self.pass_to_team(self.say("human_no_details"))
+        if len(" ".join(text.split())) < 8 and not self.contact.data.get("asked_more"):
+            self.go("describe", asked_more=True)
+            return self.reply("human_short")
+        return self.pass_to_team(text)
+
+    def pass_to_team(self, text: str) -> list[Reply]:
+        """Register the request and notify the team. The assistant keeps helping until someone answers."""
+        if self.waiting_ticket():
+            return self.add_details(text)
+        ticket = Ticket(contact_id=self.contact.id, description=" ".join(text.split())[:2000])
+        self.db.add(ticket)
+        self.db.flush()
+        self.go("idle")
         self.contact.human_since = utcnow()
-        self.notifications.append(f"🙋 {self.contact.name or self.contact.address}")
+        who = self.contact.name or self.contact.address
+        self.notifications.append(f"🙋 #{ticket.id} {who}\n{ticket.description[:500]}")
+        text = self.say(
+            "human_passed", id=ticket.id, description=ticket.description[:300], when=self.when_team_answers()
+        )
+        return [Reply(text, [Option(f"add_details:{ticket.id}", self.say("opt_add_details")), self.option("menu")])]
+
+    def add_details(self, text: str) -> list[Reply]:
+        saved = self.contact.data.get("ticket")
+        ticket = self.db.get(Ticket, saved) if saved else self.waiting_ticket()
+        self.go("idle")
+        if ticket is None or ticket.status != "open":
+            return self.pass_to_team(text)
+        ticket.description = f"{ticket.description}\n{' '.join(text.split())}"[:6000]
+        self.events.append(("ticket.updated", {"ticket": {"id": ticket.id, "description": ticket.description}}))
+        return self.reply("details_added", "menu", id=ticket.id)
+
+    def when_team_answers(self) -> str:
         if self.business.is_open():
-            return self.reply("human_open")
+            return self.say("human_open")
         opening = self.business.next_opening()
         opens = self.say("human_opens", when=format_when(self.lang, opening)) if opening else ""
-        return self.reply("human_closed", opens=opens)
+        return self.say("human_closed", opens=opens)
 
     def in_human_state(self, text: str, option_id: str | None) -> list[Reply]:
-        """The assistant stays silent, unless the customer leaves or nobody has answered for hours."""
+        """Someone is talking to the customer: stay silent, unless they leave or the team vanishes for hours."""
         if option_id == "menu" or (not option_id and leave_intent(text) == "menu"):
+            self.contact.human_since = None
             return self.with_menu("menu")
         limit = timedelta(hours=self.business.handoff.return_to_bot_after_hours)
         if utcnow() - (self.contact.human_since or datetime.min.replace(tzinfo=UTC)) > limit:

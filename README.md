@@ -1,8 +1,8 @@
 # Nexa
 
-Assistente de WhatsApp para pequenas empresas: mostra preços, abre chamados, marca horários de verdade e passa a conversa para uma pessoa quando precisa.
+Assistente de WhatsApp para pequenas empresas: mostra preços, marca horários de verdade e passa o cliente para uma pessoa quando precisa.
 
-*WhatsApp assistant for small businesses, in Portuguese and English: prices, support tickets, real booking and human handoff. [English quick start](#english).*
+*WhatsApp assistant for small businesses, in Portuguese and English: prices, real booking and handoff to a person. [English quick start](#english).*
 
 ## Testar em 2 minutos
 
@@ -36,9 +36,8 @@ Depois, abra:
 ## O que ele faz
 
 - **Preços e horários** tirados de um único arquivo, `config/business.yaml`.
-- **Chamados** com protocolo e a descrição escrita pelo cliente.
 - **Agenda real:** calcula os horários livres, entende "sexta às 14h", impede dois clientes no mesmo horário, remarca e cancela. A agenda pode ser assinada no Google Agenda ou Outlook.
-- **Atendimento humano:** o assistente fica em silêncio enquanto a equipe responde, na sua própria plataforma ou no painel que já vem pronto, e volta a ajudar se ninguém responder.
+- **Atendimento humano:** o assistente pergunta o que o cliente precisa, gera um protocolo e avisa a equipe. Ele continua ajudando até alguém responder, na sua própria plataforma ou no painel que já vem pronto, e então fica em silêncio.
 - **Entende o jeito de digitar:** erros comuns, abreviações como "qnto custa" e opções escritas em vez de tocadas, mesmo sem IA. Na dúvida, pergunta "você quis dizer...?".
 - **IA opcional:** responde perguntas abertas só com as informações da empresa. Se a resposta trouxer preço, desconto, link ou telefone que a empresa não informou, ela é bloqueada e o cliente recebe a opção de falar com a equipe.
 - **Privacidade:** o cliente pode escrever `parar` ou `apagar meus dados`, e conversas antigas são apagadas sozinhas.
@@ -74,7 +73,7 @@ Em produção, use HTTPS e mantenha um único processo do Nexa. O banco padrão 
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `app/flow.py` | A conversa: menu, chamados, agenda e atendimento humano |
+| `app/flow.py` | A conversa: menu, preços, agenda e atendimento humano |
 | `app/text.py` | Entende pedidos e datas sem IA |
 | `app/booking.py` | Horários livres, reservas e calendário |
 | `app/ai.py` | Respostas da IA e a checagem antes do envio |

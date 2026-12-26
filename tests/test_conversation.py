@@ -7,7 +7,7 @@ from app import flow
 
 def test_first_message_shows_the_menu(chat):
     assert "Lia" in chat.send("oi")
-    assert chat.titles == ["Serviços e preços", "Abrir chamado", "Agendar horário", "Falar com atendente"]
+    assert chat.titles == ["Serviços e preços", "Agendar horário", "Falar com atendente"]
 
 
 def test_a_direct_first_message_is_answered_directly(chat):
@@ -17,19 +17,6 @@ def test_a_direct_first_message_is_answered_directly(chat):
 def test_options_can_be_typed(chat):
     chat.send("oi")
     assert "R$ 1.400,00" in chat.send("1")
-
-
-def test_ticket_keeps_what_the_customer_wrote(chat, admin):
-    chat.send("oi")
-    chat.tap("Abrir chamado")
-    assert "contar um pouco mais" in chat.send("caiu")
-    assert "Protocolo #1" in chat.send("Meu site caiu e nada de preço aparece")
-    chat.tap("Adicionar detalhes")
-    chat.send("Começou ontem à noite")
-    ticket = admin.get("overview").json()["tickets"][0]
-    assert ticket["description"] == "Meu site caiu e nada de preço aparece\nComeçou ontem à noite"
-    assert admin.post(f"tickets/{ticket['id']}", {"status": "closed"}).status_code == 200
-    assert admin.get("overview").json()["tickets"][0]["status"] == "closed"
 
 
 def test_booking_from_start_to_calendar(chat, client, admin):
@@ -142,41 +129,6 @@ def test_forged_buttons_are_harmless(chat, option):
     assert "Como posso ajudar" in chat.send("x", option)
 
 
-def test_the_assistant_is_silent_while_a_person_is_answering(chat, admin):
-    chat.send("oi")
-    assert "Já avisei a equipe" in chat.send("quero falar com um atendente")
-    assert chat.send("alguém aí? quanto custa?") == ""
-    contact = admin.get("overview").json()["contacts"][0]
-    assert contact["waiting"] is True
-
-    assert admin.post(f"contacts/{contact['id']}/messages", {"text": "Oi, sou a Paula"}).status_code == 200
-    assert chat.read() == "Oi, sou a Paula"
-    assert admin.get("overview").json()["contacts"][0]["waiting"] is False
-    assert chat.send("obrigado") == ""
-
-    assert admin.post(f"contacts/{contact['id']}/return-to-bot").status_code == 200
-    assert "assistente virtual voltou" in chat.read()
-    assert "R$" in chat.send("planos")
-
-
-def test_the_customer_can_leave_the_queue(chat):
-    chat.send("atendente")
-    assert "Como posso ajudar" in chat.send("menu")
-
-
-def test_the_assistant_returns_when_nobody_answers(chat, clock):
-    chat.send("atendente")
-    clock.now += timedelta(hours=11)
-    assert chat.send("oi?") == ""
-    clock.now += timedelta(hours=2)
-    assert "Desculpe a demora" in chat.send("oi??")
-
-
-def test_handoff_outside_opening_hours_says_when_the_team_returns(chat, clock):
-    clock.now = clock.now.replace(hour=20)
-    assert "voltamos quarta, 03/03 às 08:00" in chat.send("atendente")
-
-
 def test_stop_and_come_back(chat, admin):
     chat.send("oi")
     chat.send("parar")
@@ -238,14 +190,6 @@ def test_yes_confirms_and_no_gives_up(chat, admin):
     assert len(admin.get("overview").json()["appointments"]) == 1
 
 
-def test_a_long_complaint_becomes_a_ticket_right_away(chat, admin):
-    chat.send("oi")
-    complaint = "a máquina de cartão deu erro e eu acabei pagando duas vezes a mesma sessão"
-    assert "Protocolo #1" in chat.send(complaint)
-    assert admin.get("overview").json()["tickets"][0]["description"] == complaint
-    assert "Descreva" in chat.send("eu quero abrir um chamado")
-
-
 def test_a_booking_made_only_by_typing(chat):
     chat.send("oii")
     chat.send("tem vaga?")
@@ -269,7 +213,7 @@ def test_a_guess_is_confirmed_before_acting(chat):
 def test_not_understood_shows_the_options(chat):
     chat.send("oi")
     assert "Não entendi bem" in chat.send("asdfgh")
-    assert len(chat.titles) == 4
+    assert len(chat.titles) == 3
 
 
 MORNING = ["08:00", "09:00", "10:00", "11:00", "Todos de sexta", "Outro dia"]
@@ -329,9 +273,9 @@ STEPS = {
     "time": ["agendar", "sexta"],
     "name": ["agendar", "sexta às 14h"],
     "confirm": ["agendar", "sexta às 14h", "Ana"],
-    "support": ["suporte"],
+    "describe": ["atendente"],
     "details": ["o aparelho da sala está com defeito", "Adicionar detalhes"],
-    "human": ["atendente"],
+    "human": ["atendente", "a esteira não liga", "RESPOSTA DA EQUIPE"],
 }
 
 
@@ -340,7 +284,10 @@ STEPS = {
 def test_going_back_works_at_every_step(chat, admin, step, word):
     chat.send("oi")
     for text in STEPS[step]:
-        chat.send(text)
+        if text == "RESPOSTA DA EQUIPE":
+            admin.post("contacts/1/messages", {"text": "Oi, sou a Paula"})
+        else:
+            chat.send(text)
     assert "Como posso ajudar" in chat.send(word)
     assert "Serviços e preços" in chat.titles
     assert admin.get("overview").json()["appointments"] == []
@@ -408,9 +355,82 @@ def test_choosing_the_period_before_the_day(chat):
     assert "sexta à tarde, 05/03" in chat.tap("sexta, 05/03")
 
 
-def test_the_menu_explains_the_difference_between_ticket_and_conversation(chat):
+def ask_for_the_team(chat, text="A esteira da sala dois não liga"):
+    assert "Conte em uma mensagem" in chat.send("quero falar com um atendente")
+    return chat.send(text)
+
+
+@pytest.mark.parametrize(
+    "request_text", ["atendente", "suporte", "tô com um problema", "quero abrir um chamado", "ajuda"]
+)
+def test_every_way_of_asking_for_help_is_the_same_path(chat, admin, request_text):
     chat.send("oi")
-    about = {option["title"]: option["description"] for option in chat.replies[-1]["options"]}
-    assert "protocolo" in about["Abrir chamado"]
-    assert "Conversar" in about["Falar com atendente"]
-    assert "abrir um chamado" in chat.tap("Abrir chamado")
+    assert "Conte em uma mensagem" in chat.send(request_text)
+    reply = chat.send("A esteira da sala dois não liga")
+    assert "Protocolo #1" in reply and "Alguém vai responder por aqui" in reply
+    overview = admin.get("overview").json()
+    assert overview["tickets"][0]["description"] == "A esteira da sala dois não liga"
+    assert overview["contacts"][0]["waiting"] is True
+
+
+def test_a_long_complaint_does_not_have_to_be_repeated(chat, admin):
+    chat.send("oi")
+    complaint = "a máquina de cartão deu erro e eu acabei pagando duas vezes a mesma sessão"
+    assert "Protocolo #1" in chat.send(complaint)
+    assert admin.get("overview").json()["tickets"][0]["description"] == complaint
+
+
+def test_short_or_missing_descriptions_never_block_the_customer(chat, other_chat, admin):
+    chat.send("atendente")
+    assert "contar um pouco mais" in chat.send("caiu")
+    assert "Protocolo #1" in chat.send("caiu")
+    other_chat.send("atendente")
+    assert "Protocolo #2" in other_chat.send("quero falar com atendente")
+    assert admin.get("overview").json()["tickets"][0]["description"] == "Quer falar com a equipe"
+
+
+def test_the_assistant_helps_until_the_team_answers_and_then_is_silent(chat, admin):
+    ask_for_the_team(chat)
+    assert "R$ 120,00" in chat.send("quanto custa?")
+    assert "protocolo #1 já está com a equipe" in chat.send("alguém aí?")
+    assert "protocolo #1 já está com a equipe" in chat.send("atendente")
+    assert "incluí essa informação no protocolo #1" in chat.send("a luz dela pisca em vermelho")
+    overview = admin.get("overview").json()
+    assert len(overview["tickets"]) == 1 and "pisca em vermelho" in overview["tickets"][0]["description"]
+    contact = overview["contacts"][0]
+    assert contact["waiting"] is True
+
+    assert admin.post(f"contacts/{contact['id']}/messages", {"text": "Oi, sou a Paula"}).status_code == 200
+    assert chat.read() == "Oi, sou a Paula"
+    assert admin.get("overview").json()["contacts"][0]["waiting"] is False
+    assert chat.send("quanto custa?") == "" and chat.send("obrigado") == ""
+
+    assert admin.post(f"contacts/{contact['id']}/return-to-bot").status_code == 200
+    assert "assistente virtual voltou" in chat.read()
+    assert "R$" in chat.send("planos")
+    assert admin.get("overview").json()["contacts"][0]["with_team"] is False
+
+
+def test_closing_the_ticket_ends_the_wait(chat, admin):
+    ask_for_the_team(chat)
+    assert admin.post("tickets/1", {"status": "closed"}).status_code == 200
+    overview = admin.get("overview").json()
+    assert overview["tickets"][0]["status"] == "closed" and overview["contacts"][0]["waiting"] is False
+    assert "Não entendi bem" in chat.send("asdfgh")
+    assert "Protocolo #2" in ask_for_the_team(chat)
+
+
+def test_the_assistant_returns_when_the_team_vanishes(chat, admin, clock):
+    ask_for_the_team(chat)
+    admin.post("contacts/1/messages", {"text": "Já volto"})
+    chat.read()
+    clock.now += timedelta(hours=11)
+    assert chat.send("e aí?") == ""
+    clock.now += timedelta(hours=2)
+    assert "Desculpe a demora" in chat.send("ainda está aí?")
+    assert admin.get("overview").json()["contacts"][0]["waiting"] is True
+
+
+def test_outside_opening_hours_the_customer_knows_when_to_expect_an_answer(chat, clock):
+    clock.now = clock.now.replace(hour=20)
+    assert "voltamos quarta, 03/03 às 08:00" in ask_for_the_team(chat)

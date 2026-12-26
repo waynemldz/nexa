@@ -151,7 +151,7 @@ async function renderChat() {
   $('empty').hidden = true;
   $('chat').hidden = false;
   $('chat-name').textContent = contact.name ? `${contact.name} ${contact.address}`.trim() : contact.address || text.noName;
-  $('finish').hidden = contact.state !== 'human';
+  $('finish').hidden = !contact.with_team;
   const signature = JSON.stringify(contact.messages);
   if (signature === shown) return;
   shown = signature;

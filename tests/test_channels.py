@@ -57,19 +57,22 @@ def test_signature_is_required(meta, client):
     assert meta == []
 
 
-def test_menu_is_sent_as_a_list_and_repeats_are_ignored(meta, client):
+def test_menu_is_sent_with_buttons_and_repeats_are_ignored(meta, client):
     assert deliver(client, text("oi")) == 200
     assert deliver(client, text("oi")) == 200
     assert len(meta) == 1
-    assert meta[0]["to"] == "5511999" and meta[0]["interactive"]["type"] == "list"
+    assert meta[0]["to"] == "5511999" and meta[0]["interactive"]["type"] == "button"
     assert "Olá, Ana!" in meta[0]["interactive"]["body"]["text"]
 
 
 def test_buttons_and_team_notification(meta, client):
     reply = {"type": "list_reply", "list_reply": {"id": "human", "title": "Falar com atendente"}}
     deliver(client, {"from": "5511999", "id": "in-2", "type": "interactive", "interactive": reply})
-    assert "Já avisei a equipe" in meta[0]["text"]["body"]
-    assert meta[1]["to"] == "5511900000000" and "Ana Lima" in meta[1]["text"]["body"]
+    assert "Conte em uma mensagem" in meta[0]["text"]["body"]
+    deliver(client, text("A esteira não liga", "in-3"))
+    assert "Protocolo #1" in meta[1]["interactive"]["body"]["text"]
+    assert meta[2]["to"] == "5511900000000"
+    assert "Ana Lima" in meta[2]["text"]["body"] and "A esteira não liga" in meta[2]["text"]["body"]
 
 
 def test_customer_who_hides_the_phone_number(meta, client, admin):

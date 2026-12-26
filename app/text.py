@@ -263,6 +263,13 @@ def describes_problem(message: str) -> bool:
     return len(clean.split()) >= 5 and bool(PROBLEM.search(clean))
 
 
+def asks_about_waiting(message: str) -> bool:
+    """ "Alguém aí?" from someone already waiting for the team."""
+    clean = expand(message)
+    pattern = r"\b(alguem|ninguem|demora|demorando|esperando|aguardando|anyone|anybody|nobody|waiting|hello)\b"
+    return len(clean.split()) <= 7 and bool(re.search(pattern, clean))
+
+
 def is_question(message: str) -> bool:
     return "?" in message or bool(QUESTION.search(expand(message)))
 

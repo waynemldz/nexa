@@ -229,6 +229,7 @@ def _contact(row: Contact) -> dict:
         "address": row.address if row.channel != "simulator" else "",
         "channel": row.channel,
         "state": row.state,
+        "with_team": row.human_since is not None,
         "last_activity_at": row.last_activity_at.isoformat(),
     }
 
@@ -253,7 +254,7 @@ def overview():
         contacts = db.scalars(
             select(Contact)
             .where(Contact.state != "erased")
-            .order_by((Contact.state == "human").desc(), Contact.last_activity_at.desc())
+            .order_by(Contact.human_since.is_not(None).desc(), Contact.last_activity_at.desc())
             .limit(100)
         ).all()
         last_ids = select(func.max(Message.id)).group_by(Message.contact_id)
@@ -285,7 +286,7 @@ def overview():
                 | {
                     "preview": last[row.id].text[:80] if row.id in last else "",
                     # Someone asked for a person and the last word is still the customer's.
-                    "waiting": row.state == "human" and (row.id not in last or last[row.id].author != "agent"),
+                    "waiting": row.human_since is not None and not (row.id in last and last[row.id].author == "agent"),
                 }
                 for row in contacts
             ],
@@ -342,6 +343,13 @@ def update_ticket(ticket_id: int, change: TicketStatus):
             raise HTTPException(404)
         ticket.status = change.status
         ticket.closed_at = utcnow() if change.status == "closed" else None
+        contact = db.get(Contact, ticket.contact_id)
+        db.flush()
+        still_open = db.scalar(
+            select(Ticket.id).where(Ticket.contact_id == contact.id, Ticket.status == "open").limit(1)
+        )
+        if not still_open and contact.state != "human":
+            contact.human_since = None
         db.commit()
     return {"status": "ok"}
 

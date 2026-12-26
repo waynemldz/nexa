@@ -39,6 +39,11 @@ def platform(env):
     return fake
 
 
+def ask_for_the_team(chat):
+    chat.send("atendente")
+    chat.send("a esteira não liga")
+
+
 def types(events):
     return [event["type"] for event in events]
 
@@ -46,24 +51,31 @@ def types(events):
 def test_a_conversation_handled_entirely_on_another_platform(platform, chat, admin):
     chat.send("oi")
     chat.send("quero falar com alguém")
+    assert platform.take() == []
+    chat.send("é sobre um pagamento")
     (started,) = platform.take()
     assert started["type"] == "handoff.started"
-    assert started["data"]["history"][-2]["text"] == "quero falar com alguém"
+    assert started["data"]["ticket"] == {"id": 1, "description": "é sobre um pagamento"}
+    assert started["data"]["history"][-2]["text"] == "é sobre um pagamento"
     contact = started["data"]["contact"]["id"]
 
-    assert chat.send("é sobre a mensalidade") == ""
+    chat.send("quanto custa?")
     (message,) = platform.take()
-    assert (message["type"], message["data"]["text"]) == ("message.received", "é sobre a mensalidade")
+    assert message["type"] == "message.received" and message["data"]["bot_replied"] is True
 
     admin.post(f"contacts/{contact}/messages", {"text": "Oi! Pode falar."})
     assert chat.read() == "Oi! Pode falar."
+    assert chat.send("é a mensalidade") == ""
+    (message,) = platform.take()
+    assert (message["data"]["text"], message["data"]["bot_replied"]) == ("é a mensalidade", False)
     admin.post(f"contacts/{contact}/return-to-bot")
     assert "assistente virtual voltou" in chat.read()
     assert platform.take() == []
 
 
-def test_the_customer_leaves_the_handoff(platform, chat):
-    chat.send("atendente")
+def test_the_customer_leaves_the_handoff(platform, chat, admin):
+    ask_for_the_team(chat)
+    admin.post("contacts/1/messages", {"text": "Oi!"})
     chat.send("menu")
     assert types(platform.take()) == ["handoff.started", "handoff.ended"]
 
@@ -92,8 +104,8 @@ def test_tickets_bookings_and_deletion(platform, chat):
 
 def test_events_wait_for_the_platform_and_keep_their_order(platform, chat):
     platform.status = "down"
-    chat.send("atendente")
-    chat.send("alô")
+    ask_for_the_team(chat)
+    chat.send("quanto custa?")
     assert platform.take() == []
     platform.status = 503
     assert platform.take() == []
@@ -102,18 +114,18 @@ def test_events_wait_for_the_platform_and_keep_their_order(platform, chat):
 
 
 def test_a_refused_event_does_not_block_the_next_ones(platform, chat):
-    chat.send("atendente")
+    ask_for_the_team(chat)
     platform.status = 422
     platform.take()
     platform.status = 200
-    chat.send("alô")
+    chat.send("quanto custa?")
     assert types(platform.take()) == ["message.received"]
 
 
 def test_gives_up_after_a_day(platform, chat, clock, env):
     env.setattr(integration, "utcnow", lambda: clock.now)
     platform.status = "down"
-    chat.send("atendente")
+    ask_for_the_team(chat)
     clock.now += timedelta(hours=25)
     platform.take()
     platform.status = 200

@@ -131,7 +131,7 @@ def _handle(channel: str, incoming: Incoming) -> None:
             db.rollback()
             return
 
-        state_before = contact.state
+        waiting_before = contact.human_since is not None
         flow = Flow(db, settings, business, contact)
         if hits > settings.messages_per_minute:
             replies = [Reply(say(business.language, "slow_down"))]
@@ -154,7 +154,7 @@ def _handle(channel: str, incoming: Incoming) -> None:
                     )
                 ]
         outgoing = [_queue(db, contact, "bot", reply.text, [vars(item) for item in reply.options]) for reply in replies]
-        flow.events += _handoff_events(db, contact, state_before, text)
+        flow.events += _handoff_events(db, contact, waiting_before, text, bool(replies))
         integration.record(db, settings, contact, flow.events)
         db.commit()
 
@@ -164,16 +164,23 @@ def _handle(channel: str, incoming: Incoming) -> None:
         notify(notification)
 
 
-def _handoff_events(db: Session, contact: Contact, before: str, text: str) -> list[tuple[str, dict]]:
-    if contact.state == "human" and before == "human":
-        return [("message.received", {"text": text})]
-    if contact.state == "human":
+def _handoff_events(
+    db: Session, contact: Contact, before: bool, text: str, bot_replied: bool
+) -> list[tuple[str, dict]]:
+    """What a connected platform needs to know, from the request until the conversation with the team ends."""
+    after = contact.human_since is not None
+    if before and after:
+        return [("message.received", {"text": text, "bot_replied": bot_replied})]
+    if after:
         rows = db.scalars(
             select(Message).where(Message.contact_id == contact.id).order_by(Message.id.desc()).limit(20)
         ).all()
         history = [{"author": row.author, "text": row.text, "at": row.created_at.isoformat()} for row in reversed(rows)]
-        return [("handoff.started", {"history": history})]
-    if before == "human" and contact.state != "erased":
+        ticket = db.scalar(select(Ticket).where(Ticket.contact_id == contact.id).order_by(Ticket.id.desc()).limit(1))
+        return [
+            ("handoff.started", {"ticket": {"id": ticket.id, "description": ticket.description}, "history": history})
+        ]
+    if before and contact.state != "erased":
         return [("handoff.ended", {"stopped": contact.state == "stopped"})]
     return []
 
@@ -245,7 +252,11 @@ def return_to_bot(contact_id: int) -> str | None:
         if contact is None:
             return "not_found"
         if contact.state != "human":
+            # Nobody had answered yet, so there is nothing to announce.
+            contact.human_since = None
+            db.commit()
             return None
+        contact.human_since = None
         flow = Flow(db, get_settings(), get_business(), contact)
         replies = flow.with_menu("human_ended")
         can_send = contact.channel != "whatsapp" or utcnow() - contact.last_customer_at <= SERVICE_WINDOW

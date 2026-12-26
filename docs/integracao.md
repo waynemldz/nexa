@@ -2,8 +2,8 @@
 
 O Nexa funciona sem o painel. Ele conversa com o cliente e avisa a sua plataforma quando alguém precisa responder:
 
-1. O cliente pede uma pessoa. O Nexa envia o evento `handoff.started` e para de responder.
-2. Sua equipe responde na sua plataforma, que repassa o texto para a API do Nexa.
+1. O cliente pede uma pessoa. O Nexa pergunta o que ele precisa, gera um protocolo e envia o evento `handoff.started`.
+2. Sua equipe responde na sua plataforma, que repassa o texto para a API do Nexa. Até essa primeira resposta, o Nexa continua ajudando o cliente. Depois dela, fica em silêncio.
 3. As próximas mensagens do cliente chegam como `message.received`.
 4. Quando a equipe terminar, sua plataforma devolve a conversa ao assistente.
 
@@ -30,18 +30,19 @@ Cada evento é um `POST` com este formato:
   "created_at": "2027-03-01T12:00:00+00:00",
   "data": {
     "contact": {"id": 3, "name": "Ana", "address": "5511999999999", "channel": "whatsapp"},
-    "text": "Oi, tem alguém aí?"
+    "text": "Oi, tem alguém aí?",
+    "bot_replied": true
   }
 }
 ```
 
 | Tipo | Quando | Além de `contact` |
 | --- | --- | --- |
-| `handoff.started` | O cliente pediu uma pessoa | `history`, com as últimas 20 mensagens |
-| `message.received` | O cliente escreveu enquanto fala com a equipe | `text` |
-| `handoff.ended` | O cliente voltou ao assistente, pediu para parar ou a equipe demorou demais | `stopped` |
+| `handoff.started` | O cliente pediu uma pessoa e contou o motivo | `ticket`, com o protocolo e a descrição, e `history`, com as últimas 20 mensagens |
+| `message.received` | O cliente escreveu enquanto espera ou fala com a equipe | `text` e `bot_replied`, que diz se o Nexa já respondeu |
+| `handoff.ended` | O cliente saiu da conversa com a equipe ou pediu para parar | `stopped` |
 | `message.failed` | O WhatsApp não entregou uma resposta da equipe | `message_id`, `text` |
-| `ticket.created`, `ticket.updated` | Chamado aberto ou com mais detalhes | `ticket` |
+| `ticket.updated` | O cliente acrescentou detalhes ao protocolo | `ticket` |
 | `appointment.booked`, `appointment.canceled` | O cliente marcou ou cancelou. Remarcar envia os dois | `appointment` |
 | `contact.deleted` | O cliente apagou os dados. Apague também na sua plataforma | |
 
@@ -75,7 +76,7 @@ Todas as chamadas usam o cabeçalho `Authorization: Bearer ADMIN_TOKEN`. Faça-a
 | `POST /api/contacts/{id}/return-to-bot` com `{}` | Devolve a conversa ao assistente |
 | `GET /api/contacts/{id}` | Conversa com as últimas 200 mensagens |
 | `GET /api/overview` | Conversas, chamados e agenda |
-| `POST /api/tickets/{id}` com `{"status": "closed"}` | Encerra ou reabre (`open`) um chamado |
+| `POST /api/tickets/{id}` com `{"status": "closed"}` | Encerra ou reabre (`open`) um chamado, que é o pedido com protocolo |
 | `POST /api/appointments/{id}/cancel` com `{}` | Cancela um horário. O cliente não é avisado automaticamente |
 
 Erros ao responder um cliente, no campo `detail`:
