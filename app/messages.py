@@ -1,17 +1,24 @@
 """Every sentence the assistant says, in each supported language."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 TEXTS = {
     "pt": {
         "welcome": "👋 Olá{name}! Aqui é *{assistant}*, assistente virtual da {company}.\n\nComo posso ajudar?",
         "menu": "Como posso ajudar?",
         "opt_prices": "Serviços e preços",
-        "opt_support": "Pedir suporte",
+        "opt_support": "Abrir chamado",
         "opt_schedule": "Agendar horário",
         "opt_human": "Falar com atendente",
         "opt_menu": "Menu",
         "opt_my_bookings": "Meus agendamentos",
+        # The menu explains each option, because a ticket and a conversation are easy to confuse.
+        "about_prices": "O que fazemos e quanto custa",
+        "about_support": "Relatar um problema e receber um protocolo",
+        "about_schedule": "Marcar um dia e uma hora",
+        "about_my_bookings": "Ver, remarcar ou cancelar",
+        "about_human": "Conversar por aqui com alguém da equipe",
+        "opt_all_times": "Todos de {weekday}",
         "opt_confirm": "Confirmar",
         "opt_other_time": "Outro horário",
         "opt_other_day": "Outro dia",
@@ -27,7 +34,7 @@ TEXTS = {
         "prices_end": "Ficou com alguma dúvida? É só perguntar.",
         "hours": "🕐 *Horário de atendimento*",
         "closed": "fechado",
-        "support_ask": "Certo! Descreva o que está acontecendo em uma mensagem, com o máximo de detalhes que puder.",
+        "support_ask": "Certo, vou abrir um chamado para a equipe resolver. Descreva o que está acontecendo em uma mensagem, com o máximo de detalhes que puder.",
         "support_short": "Pode contar um pouco mais? Assim a equipe já chega sabendo o que aconteceu.",
         "ticket_created": "✅ Solicitação registrada.\n\n*Protocolo #{id}*\n_{description}_\n\nNossa equipe já foi avisada.",
         "details_ask": "Pode escrever. Vou incluir no protocolo #{id}.",
@@ -37,9 +44,10 @@ TEXTS = {
         "schedule_day": "📅 Qual dia fica melhor? Escolha abaixo ou escreva, por exemplo: _sexta às 14h_.",
         "schedule_not_understood": "Não entendi a data. Escolha uma opção ou escreva, por exemplo: _15/07 às 14h_.",
         "schedule_day_full": "Não há horário livre em {day}. Veja os próximos dias disponíveis:",
+        "schedule_day_period": "📅 Certo, *{period}*. Qual dia fica melhor?",
         "schedule_time": "Horários livres em *{day}*:",
         "schedule_taken": "Esse horário não está disponível. Estes estão livres em *{day}*:",
-        "schedule_period_full": "Não há horário livre nesse período em {day}. Estes estão livres:",
+        "schedule_period_full": "Não há horário livre em {period_day}. Estes são todos os horários livres do dia:",
         "schedule_period_none": "Não encontrei horário livre nesse período. Veja os dias disponíveis:",
         "schedule_time_not_understood": "Não entendi o horário. Em *{day}* estão livres:",
         "schedule_confirm_help": "Toque em uma opção ou escreva *sim*, outro dia, outro horário ou *voltar*.",
@@ -77,11 +85,17 @@ TEXTS = {
         "welcome": "👋 Hi{name}! I'm *{assistant}*, the virtual assistant at {company}.\n\nHow can I help?",
         "menu": "How can I help?",
         "opt_prices": "Services and prices",
-        "opt_support": "Get support",
+        "opt_support": "Open a ticket",
         "opt_schedule": "Book a time",
         "opt_human": "Talk to a person",
         "opt_menu": "Menu",
         "opt_my_bookings": "My bookings",
+        "about_prices": "What we do and how much it costs",
+        "about_support": "Report a problem and get a ticket number",
+        "about_schedule": "Pick a day and a time",
+        "about_my_bookings": "See, change or cancel",
+        "about_human": "Chat here with someone on the team",
+        "opt_all_times": "All of {weekday}",
         "opt_confirm": "Confirm",
         "opt_other_time": "Another time",
         "opt_other_day": "Another day",
@@ -97,7 +111,7 @@ TEXTS = {
         "prices_end": "Any questions? Just ask.",
         "hours": "🕐 *Opening hours*",
         "closed": "closed",
-        "support_ask": "Sure! Describe what is happening in one message, with as much detail as you can.",
+        "support_ask": "Sure, I will open a ticket for the team to solve. Describe what is happening in one message, with as much detail as you can.",
         "support_short": "Could you tell me a little more? That way the team already knows what happened.",
         "ticket_created": "✅ Request registered.\n\n*Ticket #{id}*\n_{description}_\n\nThe team has been notified.",
         "details_ask": "Go ahead. I will add it to ticket #{id}.",
@@ -107,9 +121,10 @@ TEXTS = {
         "schedule_day": "📅 Which day works best? Pick one below or write it, for example: _Friday at 2pm_.",
         "schedule_not_understood": "I didn't get the date. Pick an option or write it, for example: _July 15 at 2pm_.",
         "schedule_day_full": "There is no free time on {day}. These are the next available days:",
+        "schedule_day_period": "📅 OK, *{period}*. Which day works best?",
         "schedule_time": "Free times on *{day}*:",
         "schedule_taken": "That time is not available. These are free on *{day}*:",
-        "schedule_period_full": "There is no free time in that part of {day}. These are free:",
+        "schedule_period_full": "There is no free time on {period_day}. These are all the free times that day:",
         "schedule_period_none": "I found no free time in that part of the day. These are the available days:",
         "schedule_time_not_understood": "I didn't get the time. Free on *{day}*:",
         "schedule_confirm_help": "Tap an option or write *yes*, another day, another time or *back*.",
@@ -158,6 +173,37 @@ def say(language: str, key: str, **values) -> str:
 def format_day(language: str, day: date) -> str:
     number = f"{day:%d/%m}" if language == "pt" else f"{day:%b} {day.day}"
     return f"{WEEKDAYS[language][day.weekday()]}, {number}"
+
+
+PERIOD_NAMES = {
+    (time(0), time(12)): ("de manhã", "in the morning", "morning"),
+    (time(12), time(18)): ("à tarde", "in the afternoon", "afternoon"),
+    (time(16), time(18)): ("no fim da tarde", "in the late afternoon", "late afternoon"),
+    (time(18), time.max): ("à noite", "in the evening", "evening"),
+}
+
+
+def format_period(language: str, window: tuple[time, time]) -> str:
+    """ "à tarde", "a partir das 15:00", "entre 14:00 e 16:00"."""
+    start, end = window
+    if window in PERIOD_NAMES:
+        return PERIOD_NAMES[window][0 if language == "pt" else 1]
+    if end == time.max:
+        return f"a partir das {start:%H:%M}" if language == "pt" else f"from {start:%H:%M}"
+    if start == time.min:
+        return f"antes das {end:%H:%M}" if language == "pt" else f"before {end:%H:%M}"
+    if language == "pt":
+        return f"entre {start:%H:%M} e {end:%H:%M}"
+    return f"between {start:%H:%M} and {end:%H:%M}"
+
+
+def format_day_period(language: str, day: date, window: tuple[time, time] | None) -> str:
+    """ "segunda à tarde, 28/12" or "Monday afternoon, Dec 28"."""
+    if window is None:
+        return format_day(language, day)
+    weekday, number = format_day(language, day).split(", ")
+    period = PERIOD_NAMES[window][2] if language == "en" and window in PERIOD_NAMES else format_period(language, window)
+    return f"{weekday} {period}, {number}"
 
 
 def format_when(language: str, moment: datetime) -> str:

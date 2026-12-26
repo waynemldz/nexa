@@ -11,7 +11,7 @@ from app.business import WEEKDAYS as DAY_KEYS
 from app.business import Business
 from app.db import Appointment, Contact, Event, Message, Ticket, Usage, utcnow
 from app.messages import WEEKDAYS as DAY_NAMES
-from app.messages import format_day, format_when, say
+from app.messages import format_day, format_day_period, format_period, format_when, say
 from app.settings import Settings
 from app.text import (
     Window,
@@ -26,6 +26,7 @@ from app.text import (
     leave_intent,
     parse_when,
     parse_window,
+    wants_all_day,
     wants_any_time,
     wants_next_week,
     wants_other_day,
@@ -81,7 +82,7 @@ class Flow:
             names.insert(2, "schedule")
             if booking.upcoming(self.db, self.contact):
                 names.insert(3, "my_bookings")
-        return [self.option(name) for name in names]
+        return [Option(name, self.say(f"opt_{name}"), self.say(f"about_{name}")) for name in names]
 
     def with_menu(self, key: str) -> list[Reply]:
         self.go("idle")
@@ -178,6 +179,8 @@ class Flow:
                     return self.schedule_days()
                 case "day":
                     day, _, page = value.partition("|")
+                    if page == "all":
+                        return self.schedule_times(date.fromisoformat(day))
                     return self.schedule_times(
                         date.fromisoformat(day), page=int(page or 0), window=self.chosen_window()
                     )
@@ -330,6 +333,8 @@ class Flow:
             self.go("idle")
             return self.reply("schedule_full", "human", "menu")
         self.go("schedule", replaces=self.contact.data.get("replaces"), window=self.pack(window))
+        if window and key == "schedule_day":
+            key, values = "schedule_day_period", {"period": format_period(self.lang, window)}
         options = [Option(f"day:{day.isoformat()}", format_day(self.lang, day)) for day in days]
         return [Reply(self.say(key, **values), [*options, self.option("menu")])]
 
@@ -339,6 +344,7 @@ class Flow:
         slots = booking.free_slots(self.db, self.business, day) if self.business.appointments.enabled else []
         if not slots:
             return self.schedule_days("schedule_day_full", day=format_day(self.lang, day))
+        asked, all_slots = window, slots
         if window:
             inside = [slot for slot in slots if window[0] <= slot.time() < window[1]]
             if inside:
@@ -352,8 +358,15 @@ class Flow:
         options = [Option(f"slot:{slot.isoformat()}", f"{slot:%H:%M}") for slot in shown]
         if (page + 1) * SLOTS_PER_PAGE < len(slots):
             options.append(Option(f"day:{day.isoformat()}|{page + 1}", self.say("opt_more")))
+        if len(slots) < len(all_slots):
+            weekday = format_day(self.lang, day).split(",")[0]
+            options.append(Option(f"day:{day.isoformat()}|all", self.say("opt_all_times", weekday=weekday)))
         options.append(Option("schedule", self.say("opt_other_day")))
-        return [Reply(self.say(key, day=format_day(self.lang, day)), options)]
+        heading = {
+            "day": format_day_period(self.lang, day, window),
+            "period_day": format_day_period(self.lang, day, asked),
+        }
+        return [Reply(self.say(key, **heading), options)]
 
     @staticmethod
     def pack(window: Window | None) -> list[str] | None:
@@ -370,6 +383,8 @@ class Flow:
         chosen = date.fromisoformat(self.contact.data["day"]) if self.contact.data.get("day") else None
         window = parse_window(text)
         day, moment = parse_when(text, today, self.lang)
+        if (day or chosen) and not (moment or window) and wants_all_day(text):
+            return self.schedule_times(day or chosen)
         if chosen and not (day or moment or window):
             if wants_other_day(text):
                 return self.schedule_days(window=self.chosen_window())

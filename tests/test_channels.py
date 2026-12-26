@@ -116,8 +116,9 @@ def test_every_option_title_fits_meta_limits():
     from app.messages import TEXTS
 
     for texts in TEXTS.values():
-        titles = [value for key, value in texts.items() if key.startswith("opt_")]
+        titles = [value.replace("{weekday}", "Wednesday") for key, value in texts.items() if key.startswith("opt_")]
         assert all(len(title) <= 20 for title in titles), titles
+        assert all(len(value) <= 72 for key, value in texts.items() if key.startswith("about_"))
     assert TEXTS["pt"].keys() == TEXTS["en"].keys()
 
 

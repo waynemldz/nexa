@@ -7,7 +7,7 @@ from app import flow
 
 def test_first_message_shows_the_menu(chat):
     assert "Lia" in chat.send("oi")
-    assert chat.titles == ["Serviços e preços", "Pedir suporte", "Agendar horário", "Falar com atendente"]
+    assert chat.titles == ["Serviços e preços", "Abrir chamado", "Agendar horário", "Falar com atendente"]
 
 
 def test_a_direct_first_message_is_answered_directly(chat):
@@ -21,7 +21,7 @@ def test_options_can_be_typed(chat):
 
 def test_ticket_keeps_what_the_customer_wrote(chat, admin):
     chat.send("oi")
-    chat.tap("Pedir suporte")
+    chat.tap("Abrir chamado")
     assert "contar um pouco mais" in chat.send("caiu")
     assert "Protocolo #1" in chat.send("Meu site caiu e nada de preço aparece")
     chat.tap("Adicionar detalhes")
@@ -272,14 +272,14 @@ def test_not_understood_shows_the_options(chat):
     assert len(chat.titles) == 4
 
 
-MORNING = ["08:00", "09:00", "10:00", "11:00", "Outro dia"]
+MORNING = ["08:00", "09:00", "10:00", "11:00", "Todos de sexta", "Outro dia"]
 
 
 @pytest.mark.parametrize("period", ["de manha~", "de manhã", "pode ser de manhã?", "antes do meio-dia, de manhã"])
 def test_a_period_keeps_the_chosen_day(chat, period):
     chat.send("agendar")
     chat.send("sexta")
-    assert "sexta, 05/03" in chat.send(period)
+    assert "sexta de manhã, 05/03" in chat.send(period)
     assert chat.titles == MORNING
 
 
@@ -293,14 +293,15 @@ def test_a_period_can_come_before_or_with_the_day(chat):
     chat.send("quero agendar sexta de manhã")
     assert chat.titles == MORNING
     chat.send("depois das 16h")
-    assert chat.titles == ["16:00", "17:00", "Outro dia"]
+    assert chat.titles == ["16:00", "17:00", "Todos de sexta", "Outro dia"]
 
 
 def test_an_empty_period_says_so_and_shows_the_day(chat):
     chat.send("agendar")
     chat.send("quarta")
-    assert "nesse período em quarta, 03/03" in chat.send("à noite")
-    assert chat.titles == MORNING
+    assert "Não há horário livre em quarta à noite, 03/03" in chat.send("à noite")
+    # Everything is already on screen, so there is no "all times" to offer.
+    assert chat.titles == ["08:00", "09:00", "10:00", "11:00", "Outro dia"]
 
 
 def test_not_understood_never_loses_the_choice(chat):
@@ -369,7 +370,7 @@ def test_other_day_and_other_time_can_be_typed(chat):
     chat.send("tem outro horário?")
     assert chat.titles == first_page
     chat.send("entre 14h e 16h")
-    assert chat.titles == ["14:00", "15:00", "Outro dia"]
+    assert chat.titles == ["14:00", "15:00", "Todos de sexta", "Outro dia"]
     chat.send("14h")
     chat.send("Ana")
     chat.send("quero mudar o horário")
@@ -377,3 +378,39 @@ def test_other_day_and_other_time_can_be_typed(chat):
     chat.send("quero trocar o dia")
     assert "quarta, 03/03" in chat.titles
     assert "deixei para lá" in chat.send("não quero mais agendar")
+
+
+@pytest.mark.parametrize(
+    ("text", "heading"),
+    [
+        ("de manhã", "sexta de manhã, 05/03"),
+        ("a tarde", "sexta à tarde, 05/03"),
+        ("depois das 15h", "sexta a partir das 15:00, 05/03"),
+        ("entre 14h e 16h", "sexta entre 14:00 e 16:00, 05/03"),
+    ],
+)
+def test_the_heading_names_the_period_and_offers_the_whole_day(chat, text, heading):
+    chat.send("agendar")
+    chat.send("sexta")
+    whole_day = chat.titles
+    assert "Todos de sexta" not in whole_day
+    assert f"Horários livres em *{heading}*" in chat.send(text)
+    assert "Horários livres em *sexta, 05/03*" in chat.tap("Todos de sexta")
+    assert chat.titles == whole_day
+    chat.send(text)
+    chat.send("quero ver todos os horários da sexta")
+    assert chat.titles == whole_day
+
+
+def test_choosing_the_period_before_the_day(chat):
+    chat.send("agendar")
+    assert "Certo, *à tarde*. Qual dia" in chat.send("à tarde")
+    assert "sexta à tarde, 05/03" in chat.tap("sexta, 05/03")
+
+
+def test_the_menu_explains_the_difference_between_ticket_and_conversation(chat):
+    chat.send("oi")
+    about = {option["title"]: option["description"] for option in chat.replies[-1]["options"]}
+    assert "protocolo" in about["Abrir chamado"]
+    assert "Conversar" in about["Falar com atendente"]
+    assert "abrir um chamado" in chat.tap("Abrir chamado")

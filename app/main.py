@@ -1,6 +1,7 @@
 import json
 import logging
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,6 +20,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("nexa")
 
 MAX_BODY = 1_000_000
+SLOW_SECONDS = 1
 STATIC = Path(__file__).parent / "static"
 
 
@@ -73,7 +75,12 @@ async def protect(request: Request, call_next):
             if len(body) > MAX_BODY:
                 return JSONResponse({"detail": "Body too large"}, status_code=413)
         request._body = bytes(body)
+    started = time.perf_counter()
     response = await call_next(request)
+    elapsed = time.perf_counter() - started
+    if elapsed > SLOW_SECONDS:
+        # Only the first part of the path: the calendar link carries a secret.
+        logger.warning("Slow request: %s /%s took %.1fs", request.method, request.url.path.split("/")[1], elapsed)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"

@@ -352,6 +352,9 @@ OTHER_TIME = re.compile(
     r"\b(mais tarde|(outr[ao]s?|mais|mudar?|trocar?) ((de|o|a) )?(horarios?|horas?|opcoes)|later|"
     r"(other|another|more|change the) (times?|options))\b"
 )
+ALL_DAY = re.compile(
+    r"\b(tod[oa]s( (os|as))?( (horarios?|horas|opcoes))?|(o )?dia (todo|inteiro)|all (the )?(times|day)|whole day|any part)\b"
+)
 GIVE_UP = re.compile(r"\bnao (quero|vou) (mais )?(agendar|marcar|reservar)\b|\bdont want to (book|schedule)\b")
 NEXT_WEEK = re.compile(r"\b((semana que vem)|(proxima semana)|(outra semana)|(next week))\b")
 
@@ -366,6 +369,10 @@ def wants_other_day(message: str) -> bool:
 
 def wants_other_time(message: str) -> bool:
     return bool(OTHER_TIME.search(normalize(message)))
+
+
+def wants_all_day(message: str) -> bool:
+    return bool(ALL_DAY.search(normalize(message)))
 
 
 def gives_up_booking(message: str) -> bool:

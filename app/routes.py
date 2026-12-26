@@ -171,7 +171,10 @@ def connector_take():
         result = []
         for message, address in rows:
             message.status = "sent"
-            numbered = [f"*{index}.* {option['title']}" for index, option in enumerate(message.options, 1)]
+            numbered = [
+                f"*{index}.* {option['title']}" + (f": {option['description']}" if option["description"] else "")
+                for index, option in enumerate(message.options, 1)
+            ]
             content = message.text + ("\n\n" + "\n".join(numbered) if numbered else "")
             result.append({"id": message.id, "address": address, "text": content})
         db.commit()

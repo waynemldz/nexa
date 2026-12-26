@@ -5,3 +5,5 @@ h1 { font-size: 17px; margin: 0; }
 header p { margin: 0; color: var(--muted); font-size: 13px; }
 a { color: var(--accent); white-space: nowrap; }
 .error { margin: 0; padding: 8px 16px; background: var(--alert-surface); color: var(--alert); }
+.options button:has(small) { flex: 1 0 100%; text-align: left; border-radius: 10px; }
+.options small { display: block; color: var(--muted); font-size: 13px; }

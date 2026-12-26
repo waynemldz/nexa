@@ -102,12 +102,12 @@ def test_uncertain_messages_are_only_a_guess():
         ("SERVICOS E PRECOS", False, 0),
         ("Agendar horario", False, 2),
         ("agendar orario", False, 2),
-        ("suporte", False, 1),
+        ("chamado", False, 1),
         ("quero", False, None),
     ],
 )
 def test_typing_an_option(typed, numbers, index):
-    titles = ["Serviços e preços", "Pedir suporte", "Agendar horário", "Falar com atendente"]
+    titles = ["Serviços e preços", "Abrir chamado", "Agendar horário", "Falar com atendente"]
     assert match_option(typed, titles, numbers) == index
 
 
@@ -203,3 +203,12 @@ def test_names_are_not_commands(name):
 )
 def test_misspelled_days(message, day):
     assert parse_when(message, TODAY)[0] == day
+
+
+def test_periods_in_english():
+    from app.messages import format_day_period, format_period
+
+    afternoon = (time(12), time(18))
+    assert format_day_period("en", TODAY, afternoon) == "Monday afternoon, Mar 1"
+    assert format_day_period("en", TODAY, (time(15), time.max)) == "Monday from 15:00, Mar 1"
+    assert format_period("en", afternoon) == "in the afternoon"

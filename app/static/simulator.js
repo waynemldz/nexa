@@ -32,7 +32,8 @@ function show(message) {
   if (message.author === 'agent') bubble.append(element('footer', { textContent: text.team }));
   if (message.options.length) {
     bubble.append(element('div', { className: 'options' }, ...message.options.map((option) => {
-      const button = element('button', { type: 'button', textContent: option.title });
+      const button = element('button', { type: 'button' }, element('span', { textContent: option.title }));
+      if (option.description) button.append(element('small', { textContent: option.description }));
       button.addEventListener('click', () => send(option.title, option.id));
       return button;
     })));
