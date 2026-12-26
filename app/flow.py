@@ -411,6 +411,9 @@ class Flow:
         if self.contact.state == "confirm":
             again = self.ask_confirmation()
             return [Reply(f"{self.say('schedule_confirm_help')}\n\n{again[0].text}", again[0].options)]
+        if intent == "schedule":
+            # "I want to book" again is a fresh start, not a mistake.
+            return self.schedule_days(window=window)
         if chosen:
             return self.schedule_times(chosen, "schedule_time_not_understood", window=window)
         return self.schedule_days("schedule_day" if moment else "schedule_not_understood", window=window)

@@ -38,6 +38,13 @@ def test_booking_from_start_to_calendar(chat, client, admin):
     assert client.get("/calendar/wrong.ics").status_code == 404
 
 
+def test_asking_to_book_again_starts_over(chat):
+    first = chat.send("quero agendar")
+    assert chat.send("quero agendar") == first
+    chat.tap("sexta, 05/03")
+    assert chat.send("quero agendar") == first
+
+
 def test_a_booking_can_be_written_in_one_sentence(chat):
     assert "nome" in chat.send("quero agendar sexta às 14h")
     assert "sexta, 05/03 às 14:00" in chat.send("Ana")
