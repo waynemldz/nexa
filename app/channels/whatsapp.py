@@ -53,6 +53,8 @@ def parse_webhook(payload: dict, phone_number_id: str) -> tuple[list[Incoming], 
             for status in value.get("statuses") or []:
                 if status.get("status") == "failed" and status.get("id"):
                     failed.append(status["id"])
+                    codes = [error.get("code") for error in status.get("errors") or []]
+                    logger.error("WhatsApp did not deliver a message: code %s", ", ".join(map(str, codes)) or "unknown")
             for message in value.get("messages") or []:
                 if parsed := _parse_message(message, names):
                     messages.append(parsed)

@@ -119,9 +119,13 @@ def test_only_old_brazilian_mobile_numbers_get_the_ninth_digit():
         assert whatsapp.with_ninth_digit(other) is None
 
 
-def test_failed_delivery_shows_in_the_panel(meta, client, admin):
+def test_failed_delivery_shows_in_the_panel(meta, client, admin, caplog):
     deliver(client, text("oi"))
+    error = {"code": 131031, "title": "Business Account locked"}
+    deliver(client, statuses=[{"id": "out-1", "status": "failed", "recipient_id": "5511999", "errors": [error]}])
+    assert "code 131031" in caplog.text and "5511999" not in caplog.text
     deliver(client, statuses=[{"id": "out-1", "status": "failed"}])
+    assert "code unknown" in caplog.text
     assert admin.get("contacts/1").json()["messages"][-1]["status"] == "failed"
 
 

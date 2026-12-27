@@ -23,7 +23,12 @@
    ```
 
    A resposta certa é `{"success":true}`.
-6. Com o número de teste, cadastre o seu telefone como destinatário e mande "oi". Se a resposta não chegar e o registro do Nexa mostrar o código 131030, o telefone não está nessa lista.
+6. Com o número de teste, cadastre o seu telefone como destinatário e mande "oi".
+
+Se a resposta não chega ao celular, procure o código no registro do Nexa. A Meta pode aceitar a mensagem e recusar a entrega logo depois:
+
+- **131030:** o telefone não está na lista de destinatários do número de teste.
+- **131031:** a Meta restringiu ou bloqueou a conta do WhatsApp. Isso pode acontecer com uma conta nova, inclusive a de teste, até a empresa ser verificada. O motivo aparece no Gerenciador do WhatsApp, e só o dono da conta pode resolver.
 
 Regras da Meta que o Nexa segue:
 
