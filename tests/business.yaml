@@ -1,0 +1,17 @@
+company: Clínica Sol
+assistant_name: Lia
+language: pt
+timezone: America/Sao_Paulo
+about: Clínica de fisioterapia.
+services: [Fisioterapia, Pilates]
+plans:
+  - {name: Avulso, price: "R$ 120,00", description: Uma sessão.}
+  - {name: Mensal, price: "R$ 1.400,00"}
+hours:
+  mon: ["08:00-12:00", "13:00-18:00"]
+  tue: ["08:00-12:00", "13:00-18:00"]
+  wed: ["08:00-12:00"]
+  fri: ["08:00-12:00", "13:00-18:00"]
+closed_dates: [2027-03-02]
+faq:
+  - {question: "Vocês aceitam cartão?", answer: "Sim, em até 3 vezes."}

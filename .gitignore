@@ -1,18 +1,15 @@
-# Python
 .venv/
 venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 
-# Node
 node_modules/
-
-# WhatsApp session/cache
 .wwebjs_auth/
 .wwebjs_cache/
 
-# Environment
 .env
-
-# Database (dev)
-database.db
+data/
+*.db
+*.db-*
