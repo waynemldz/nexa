@@ -94,9 +94,38 @@ def test_media_other_numbers_and_reactions(meta, client):
     assert len(meta) == 1
 
 
-def test_failed_delivery_shows_in_the_panel(meta, client, admin):
+def test_test_number_that_only_allows_the_ninth_digit(meta, client, admin, env):
+    tried = []
+
+    def post(url, json, **_):
+        tried.append(json["to"])
+        request = httpx.Request("POST", url)
+        if json["to"] != "5511987654321":
+            return httpx.Response(400, json={"error": {"code": 131030}}, request=request)
+        return httpx.Response(200, json={"messages": [{"id": "out-9"}]}, request=request)
+
+    env.setattr(whatsapp.httpx, "post", post)
+    deliver(client, text("oi") | {"from": "551187654321"})
+    assert tried == ["551187654321", "5511987654321"]
+    assert admin.get("contacts/1").json()["messages"][-1]["status"] == "sent"
+    # Someone really not on the list is tried once more at most.
+    deliver(client, text("oi", "in-2") | {"from": "551187654322"})
+    assert tried[2:] == ["551187654322", "5511987654322"]
+
+
+def test_only_old_brazilian_mobile_numbers_get_the_ninth_digit():
+    assert whatsapp.with_ninth_digit("551187654321") == "5511987654321"
+    for other in ("5511987654321", "551132654321", "351912345678", "14155550100", "BR.123"):
+        assert whatsapp.with_ninth_digit(other) is None
+
+
+def test_failed_delivery_shows_in_the_panel(meta, client, admin, caplog):
     deliver(client, text("oi"))
+    error = {"code": 131031, "title": "Business Account locked"}
+    deliver(client, statuses=[{"id": "out-1", "status": "failed", "recipient_id": "5511999", "errors": [error]}])
+    assert "code 131031" in caplog.text and "5511999" not in caplog.text
     deliver(client, statuses=[{"id": "out-1", "status": "failed"}])
+    assert "code unknown" in caplog.text
     assert admin.get("contacts/1").json()["messages"][-1]["status"] == "failed"
 
 

@@ -16,7 +16,19 @@
 
 3. O Nexa precisa de um endereço HTTPS público. Para testar no seu computador, use um túnel, por exemplo `cloudflared tunnel --url http://localhost:8000`.
 4. Reinicie o Nexa. No webhook do WhatsApp, informe `https://SEU-ENDERECO/webhook` e o mesmo `WHATSAPP_VERIFY_TOKEN`. Depois, assine o campo `messages`.
-5. Com o número de teste, cadastre o seu telefone como destinatário e mande "oi".
+5. Assine também a conta do WhatsApp, senão as mensagens podem não chegar mesmo com o webhook verificado. Troque `WABA_ID` pelo ID da conta do WhatsApp Business, que aparece perto do ID do número, e rode na pasta do Nexa, com o ambiente Python ativado:
+
+   ```bash
+   python -c "import httpx; from app.settings import get_settings; s = get_settings(); print(httpx.post(f'https://graph.facebook.com/{s.graph_api_version}/WABA_ID/subscribed_apps', headers={'Authorization': 'Bearer ' + s.whatsapp_access_token.get_secret_value()}).text)"
+   ```
+
+   A resposta certa é `{"success":true}`.
+6. Com o número de teste, cadastre o seu telefone como destinatário e mande "oi".
+
+Se a resposta não chega ao celular, procure o código no registro do Nexa. A Meta pode aceitar a mensagem e recusar a entrega logo depois:
+
+- **131030:** o telefone não está na lista de destinatários do número de teste.
+- **131031:** a Meta restringiu ou bloqueou a conta do WhatsApp. Isso pode acontecer com uma conta nova, inclusive a de teste, até a empresa ser verificada. O motivo aparece no Gerenciador do WhatsApp, e só o dono da conta pode resolver.
 
 Regras da Meta que o Nexa segue:
 
