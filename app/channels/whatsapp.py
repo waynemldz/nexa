@@ -13,6 +13,8 @@ from app.settings import Settings
 
 logger = logging.getLogger(__name__)
 
+NOT_IN_TEST_LIST = 131030
+
 # Meta's limits
 MAX_BUTTONS, BUTTON_TITLE, BUTTON_BODY = 3, 20, 1024
 MAX_ROWS, ROW_TITLE, ROW_DESCRIPTION, LIST_BODY = 10, 24, 72, 4096
@@ -104,6 +106,11 @@ def build_body(address: str, text: str, options: list[dict], list_button: str) -
     return body | {"type": "interactive", "interactive": interactive}
 
 
+def with_ninth_digit(address: str) -> str | None:
+    """The current form of a Brazilian mobile number that WhatsApp still knows without the 9, or None."""
+    return f"{address[:4]}9{address[4:]}" if re.fullmatch(r"55[1-9]\d[6-9]\d{7}", address) else None
+
+
 def send(settings: Settings, address: str, text: str, options: list[dict], list_button: str) -> str | None:
     """Send one message and return its id, or None when it could not be sent."""
     url = f"https://graph.facebook.com/{settings.graph_api_version}/{settings.whatsapp_phone_number_id}/messages"
@@ -125,6 +132,9 @@ def send(settings: Settings, address: str, text: str, options: list[dict], list_
                 code = response.json().get("error", {}).get("code")
             except ValueError:
                 code = None
+            # A test number compares the exact digits with its list of allowed recipients.
+            if code == NOT_IN_TEST_LIST and (complete := with_ninth_digit(address)):
+                return send(settings, complete, text, options, list_button)
             logger.error("WhatsApp refused a message: HTTP %d, code %s", response.status_code, code)
             if response.status_code != 429 and response.status_code < 500:
                 return None
